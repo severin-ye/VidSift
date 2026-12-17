@@ -3,13 +3,13 @@ const assert=require('node:assert/strict');
 const fs=require('node:fs'),path=require('node:path'),vm=require('node:vm');
 const sourceUrl='https://www.bilibili.com/video/BV123abc';
 function event(){const listeners=[];return {listeners,addListener(fn){listeners.push(fn);},removeListener(fn){const i=listeners.indexOf(fn);if(i>=0)listeners.splice(i,1);}};}
-function fixture({failHandoff=false,failTarget=false,pauseReady}={}){
+function fixture({failHandoff=false,failTarget=false,pauseReady,summaryLimits}={}){
  const sent=[],created=[],getIds=[],messages=event(),connections=event(),updated=event(),removed=event();
  const dispatch=(msg,sender={})=>new Promise(resolve=>{let pending=false;for(const fn of messages.listeners){if(fn(msg,sender,resolve)===true)pending=true;}if(!pending)resolve();});
  // This fixture exercises summary dispatch; the independent playback queue is
  // disabled while its actual Chrome event/storage surfaces remain available.
  const storageArea=data=>({get:async keys=>keys==null?{...data}:Object.fromEntries((Array.isArray(keys)?keys:[keys]).map(key=>[key,data[key]])),set:async value=>Object.assign(data,value),remove:async keys=>{for(const key of Array.isArray(keys)?keys:[keys])delete data[key];}});
- const chrome={runtime:{onMessage:messages,onConnect:connections},storage:{onChanged:event(),local:storageArea({biliCompanionEnabled:false}),session:storageArea({})},alarms:{onAlarm:event(),create:async()=>{},clear:async()=>{}},tabs:{onUpdated:updated,onRemoved:removed,onActivated:event(),
+ const chrome={runtime:{onMessage:messages,onConnect:connections},storage:{onChanged:event(),local:storageArea({biliCompanionEnabled:false,summaryLimits}),session:storageArea({})},alarms:{onAlarm:event(),create:async()=>{},clear:async()=>{}},tabs:{onUpdated:updated,onRemoved:removed,onActivated:event(),
   async get(id){getIds.push(id);assert.ok(Number.isInteger(id),'tabs.get(integer tabId): No matching signature');return {id,url:id===20?'https://chatgpt.com/':sourceUrl,index:0,windowId:1};},
   async create(options){created.push(options);setImmediate(()=>updated.listeners.slice().forEach(fn=>fn(20,{status:'complete'})));return {id:20};},
   async sendMessage(id,msg){assert.ok(Number.isInteger(id));sent.push({id,msg});if(msg.type==='VIDSIFT_CHATGPT_PING')return {ok:true,component:'chatgpt',captureProtocol:2};if(msg.type==='VIDSIFT_BILI_PING')return {ok:true,component:'bilibili',mainReady:true};if(msg.type==='VIDSIFT_CHATGPT_CHECK_READY'){if(pauseReady)await pauseReady();return {ready:true};}if(msg.type==='VIDSIFT_CHATGPT_PREPARE_PROMPT')await dispatch({type:'VIDSIFT_TARGET_DONE',taskId:msg.taskId,ok:!failTarget,error:'upload failed'},{tab:{id}});if(msg.type==='SELF_HOSTED_TRANSCRIBE'&&failHandoff)throw new Error('content script unavailable');return {ok:true};}
@@ -67,7 +67,7 @@ test('old content events and result cannot clear or attach to a new transcriptio
 });
 test('duplicate click cannot replace the current subtitle task while its target loads',async()=>{
  let release,reached;const waiting=new Promise(r=>reached=r),gate=new Promise(r=>release=r);let first=true;
- const f=fixture({pauseReady:()=>{if(first){first=false;reached();return gate;}}});
+ const f=fixture({summaryLimits:{chatgpt:1,groq:1},pauseReady:()=>{if(first){first=false;reached();return gate;}}});
  const current=f.start();await waiting;
  const duplicate=await f.start({biliTabId:7});assert.equal(duplicate.at(-1).type,'ERROR');
  release();assert.equal((await current).at(-1).type,'DONE');
@@ -108,9 +108,9 @@ test('delayed Douyin source-change notification cannot cancel the current matchi
  assert.equal(vm.runInContext('_targetDiagnostics.get("modern").currentSourceKey',f.context),'douyin:222');
 });
 
-test('two rapid videos are serialized and a closed queued source still sends once',async()=>{
+test('a configured single slot serializes two rapid videos and a closed queued source still sends once',async()=>{
  let release,reached,first=true;const gate=new Promise(r=>release=r),waiting=new Promise(r=>reached=r);
- const f=fixture({pauseReady:()=>{if(first){first=false;reached();return gate;}}});
+ const f=fixture({summaryLimits:{chatgpt:1,groq:1},pauseReady:()=>{if(first){first=false;reached();return gate;}}});
  const a=f.start({biliTabId:7});await waiting;const b=f.start({biliTabId:8,openerTabId:8});
  await new Promise(setImmediate);assert.equal(f.created.length,1);
  assert.match((await f.dispatch({type:'GET_TAB_TRANSCRIBE_STATUS',tabId:8})).statusText,/前面还有 1/);
@@ -184,7 +184,7 @@ test('YouTube uses the selected video when the source tab has already navigated'
 
 test('canceling a queued video skips only that item and lets the next video run',async()=>{
  let release,reached,first=true;const gate=new Promise(r=>release=r),waiting=new Promise(r=>reached=r);
- const f=fixture({pauseReady:()=>{if(first){first=false;reached();return gate;}}});
+ const f=fixture({summaryLimits:{chatgpt:1,groq:1},pauseReady:()=>{if(first){first=false;reached();return gate;}}});
  const a=f.start({biliTabId:7});await waiting;const b=f.start({biliTabId:8});const c=f.start({biliTabId:9});
  await new Promise(setImmediate);await f.dispatch({type:'CANCEL_VIDEO_TASK',tabId:8});release();
  const notes=await Promise.all([a,b,c]);assert.equal(notes[1].at(-1).type,'ERROR');assert.equal(notes[2].at(-1).type,'DONE');assert.equal(f.created.length,2);
@@ -218,7 +218,7 @@ test('source cancellation after accepted submission never claims the summary was
 });
 
 test('confirmed Douyin works in one feed stay separate when the source changes or has no visible player',async()=>{
- const f=fixture();
+ const f=fixture({summaryLimits:{chatgpt:1,groq:1}});
  const work=id=>({platform:'douyin',videoId:id,key:'douyin:'+id,url:'https://www.douyin.com/video/'+id,frameId:0,frameUrl:'https://www.douyin.com/follow'});
  const a=work('111'),b=work('222'),c=work('333');
  let player=a,release,reached;
@@ -259,4 +259,51 @@ test('confirmed Douyin works in one feed stay separate when the source changes o
  await first;await second;
  await assert.rejects(third,/取消/);
  assert.deepEqual(f.sent.filter(x=>x.msg.type==='VIDSIFT_CHATGPT_PREPARE_PROMPT').map(({msg})=>[msg.source.videoId,msg.file.content]),[['111','transcript for 111'],['222','transcript for 222']]);
+});
+test('independent limits, failed middle job, live resize and queued cancellation',async()=>{
+ const f=fixture(),run=source=>vm.runInContext(source,f.context);
+ await new Promise(setImmediate);
+ run(`globalThis.started=[];globalThis.finish={};globalThis.tasks=[];
+ globalThis.launch=(name,id)=>{
+  const task={id,tabId:id,taskKey:id};tasks.push(task);
+  return withSummarySlot(name,task,()=>new Promise((resolve,reject)=>{
+   started.push(id);finish[id]=ok=>ok?resolve(id):reject(Error('failed'));
+  })).catch(e=>e.message);
+ };
+ globalThis.jobs=[1,2,3,4,5].map(id=>launch('chatgpt',id)).concat([6,7,8].map(id=>launch('groq',id)));`);
+ await new Promise(setImmediate);
+ assert.equal(run('started.join()'),'1,2,3,6,7');
+ run('finish[2](false);finish[7](true)');
+ await new Promise(setImmediate);
+ assert.equal(run('started.join()'),'1,2,3,6,7,4,8');
+ run('applySummaryLimits({chatgpt:1,groq:2});finish[3](true);tasks[4].cancelled=true;pumpSummaryTasks()');
+ await new Promise(setImmediate);
+ assert.equal(run('summarySlots.chatgpt.used'),2);
+ run('for(const i of [1,4,6,8])finish[i](true)');
+ const results=await run('Promise.all(jobs)');
+ assert.match(results[4],/取消/);assert.equal(results[1],'failed');
+ assert.equal(run('summarySlots.chatgpt.used+summarySlots.groq.used'),0);
+});
+
+test('failures are per task, batched privately, verification clears and temporary notices are session-only',async()=>{
+ const f=fixture(),run=source=>vm.runInContext(source,f.context),api=f.context.chrome;
+ const badges=[],desktop=[];
+ api.action={setBadgeBackgroundColor:async()=>{},setBadgeText:async({text})=>badges.push(text)};
+ api.permissions={contains:async()=>true};
+ api.notifications={create:async(id,msg)=>desktop.push(msg),clear:async()=>{}};
+ await run(`globalThis.sample={id:'abc',source:{url:'https://www.bilibili.com/video/BVabc?p=2&token=X',title:'private title'}};
+ Promise.all([summaryNotice(sample,'unsent','token=hidden'),summaryNotice(sample,'unsent','same error'),
+ summaryNotice({...sample,id:'abc2',tempChat:true},'sent','已发送'),summaryNotice({...sample,id:'abc3'},'verify','需验证')])`);
+ assert.equal(badges.at(-1),'3');
+ const data=await api.storage.local.get('summaryAttention');
+ assert.equal(data.summaryAttention.length,1);
+ assert.doesNotMatch(JSON.stringify(data),/hidden|token=X/);
+ await run("clearSummaryNotice('abc3','verify')");
+ await new Promise(resolve=>setTimeout(resolve,1750));
+ assert.equal(desktop.length,1);
+ assert.match(desktop[0].message,/2 个/);assert.doesNotMatch(JSON.stringify(desktop),/private title|BVabc/);
+ assert.equal((await f.dispatch({type:'SUMMARY_DISMISS',id:'abc'},{id:'evil',url:'https://evil.test'})),undefined);
+ assert.equal(badges.at(-1),'2');
+ await run("clearSummaryNotice('abc');clearSummaryNotice('abc2')");
+ assert.equal(badges.at(-1),'');
 });

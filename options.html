@@ -274,6 +274,21 @@ html, body {
 <body>
 <div class="container">
 
+  <section aria-labelledby="parallelTitle">
+    <h2 class="section-title" id="parallelTitle">视频总结与提醒</h2>
+    <div class="local-subsection">
+      <form id="parallelForm" class="parallel-controls">
+        <label>ChatGPT 同时总结 <input id="summaryLimit" type="number" required min="1" max="8" value="3"> 个</label>
+        <label>Groq 同时转写 <input id="groqLimit" type="number" required min="1" max="8" value="2"> 个</label>
+        <button class="save-btn" type="submit">保存并发数</button>
+        <span id="parallelStatus" role="status"></span>
+      </form>
+      <p>所有窗口共用，范围 1–8。调低后让已开始的任务继续，空位够用时再接新任务。遇到限流可以调低。</p>
+      <button type="button" id="desktopToggle" class="test-btn" disabled>读取桌面通知设置…</button>
+      <span id="desktopStatus" role="status"></span>
+      <p>失败或需要操作时，扩展图标显示红色数字。点开扩展可查看任务列表。桌面通知会合并相邻提醒，不显示视频标题。</p>
+    </div>
+  </section>
   <!-- 音频转写服务配置 -->
   <div class="section-title">音轨处理与 Groq 设置</div>
   <div class="local-subsection" id="douyinLocalBlock">
@@ -499,6 +514,7 @@ html, body {
 <script src="douyin-local-settings.js"></script>
 <script src="options-local.js"></script>
 <script src="video-library.js"></script>
+<script src="summary-settings.js"></script>
 <script src="options.js"></script>
 </body>
 </html>

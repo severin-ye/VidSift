@@ -40,18 +40,34 @@ async function prepareVideoLibraryTask({taskId,targetTabId,source,legacyTask,ope
  }catch(e){await _diagnostics.visibleError({component:'library',category:'library',taskId,message:'视频总结书库记录尚未登记：'+e.message});console.warn('视频总结书库记录尚未登记：',e.message);return false;}
 }
 chrome.runtime.onMessage.addListener((msg,sender,reply)=>{
- if(msg.type==='VIDSIFT_TARGET_DONE'&&msg.ok===false){_videoLibrary.abandon(msg.taskId).catch(()=>{});return false;}
+ if(msg.type==='VIDSIFT_TARGET_DONE'&&msg.ok===false){if(_targetCompletions.get(msg.taskId)?.tabId===sender.tab?.id)_videoLibrary.abandon(msg.taskId).catch(()=>{});return false;}
  if(['VIDSIFT_LIBRARY_SUBMITTED','VIDSIFT_LIBRARY_CONFIRMED','VIDSIFT_LIBRARY_UNCONFIRMED'].includes(msg.type)){
   if(!sender.tab||!/^https:\/\/(chatgpt\.com|chat\.openai\.com)\//.test(sender.url||sender.tab.url||'')){reply({ok:false});return false;}
   if(msg.type==='VIDSIFT_LIBRARY_UNCONFIRMED'){
-   _videoLibrary.mutate(s=>{const task=s.tasks.find(t=>t.taskId===msg.taskId&&t.tabId===sender.tab.id&&t.sent);if(task){task.captureStatus='unconfirmed';s.message='总结请求已发送，但本次ChatGPT链接未确认，尚未入书库；已保留视频待办，不会重发总结';}}).then(()=>reply({ok:true})).catch(e=>reply({ok:false,error:e.message}));return true;
+   _videoLibrary.mutate(s=>{const task=s.tasks.find(t=>t.taskId===msg.taskId&&t.tabId===sender.tab.id&&t.sent);if(task){task.captureStatus='unconfirmed';
+    void summaryNotice({id:task.taskId,source:task.source,summaryTab:task.tabId},'library','总结已发送，书库尚未确认对话链接。请查看原对话，不要重复发送。');
+    s.message='总结请求已发送，但本次ChatGPT链接未确认，尚未入书库；已保留视频待办，不会重发总结';}}).then(()=>reply({ok:true})).catch(e=>reply({ok:false,error:e.message}));return true;
   }
-  (msg.type==='VIDSIFT_LIBRARY_SUBMITTED'?_videoLibrary.submitted(msg.taskId,sender):_videoLibrary.confirmed(msg.taskId,sender,msg.chatgptUrl)).then(()=>{reply({ok:true});return _videoLibrary.drain();}).catch(e=>reply({ok:false,error:e.message}));return true;
+  (msg.type==='VIDSIFT_LIBRARY_SUBMITTED'?_videoLibrary.submitted(msg.taskId,sender):_videoLibrary.confirmed(msg.taskId,sender,msg.chatgptUrl)).then(async record=>{
+   reply({ok:true});
+   if(!record)return;
+   const source={url:record.videoUrl,title:record.title,platform:record.platform,videoId:record.videoId};
+   const task={id:msg.taskId,summaryTab:sender.tab.id,source};
+   const target=_targetCompletions.get(task.id);
+   if(target?.tabId===sender.tab.id)target.task.chatgptUrl=record.chatgptUrl;
+   // A simultaneous drain may already have taken a snapshot without this record.
+   await _videoLibrary.drain(record.id);
+   if((await _videoLibrary.read()).pending.some(r=>r.id===record.id))
+    await summaryNotice(task,'library','对话链接尚未保存到书库，重试保存不会重新发送总结。',{recordId:record.id,chatgptUrl:record.chatgptUrl});
+   else await clearSummaryNotice(task.id,'library');
+  },e=>reply({ok:false,error:e.message})).catch(e=>console.warn('书库状态读取失败',e.message));return true;
  }
  if(['VIDSIFT_LIBRARY_STATUS','VIDSIFT_LIBRARY_RETRY'].includes(msg.type)){
-  if(sender.tab){reply({ok:false});return false;}
+  if(sender.tab&&sender.url!==chrome.runtime.getURL('options.html')){reply({ok:false});return false;}
   (msg.type==='VIDSIFT_LIBRARY_RETRY'?_videoLibrary.drain():_videoLibrary.status()).then(status=>reply({ok:true,...status})).catch(e=>reply({ok:false,error:e.message}));return true;
  }
 });
-chrome.tabs.onRemoved.addListener(tabId=>{_videoLibrary.mutate(s=>{for(const task of s.tasks.filter(t=>t.tabId===tabId&&t.sent&&!t.chatgptUrl)){task.captureStatus='unconfirmed';s.message='总结请求已发送，但页面已关闭且本次ChatGPT链接未确认，尚未入书库；已保留视频待办，不会重发总结';}s.tasks=s.tasks.filter(t=>t.tabId!==tabId||t.chatgptUrl||t.sent);}).catch(()=>{});});
+chrome.tabs.onRemoved.addListener(tabId=>{_videoLibrary.mutate(s=>{for(const task of s.tasks.filter(t=>t.tabId===tabId&&t.sent&&!t.chatgptUrl)){task.captureStatus='unconfirmed';
+    void summaryNotice({id:task.taskId,source:task.source,summaryTab:task.tabId},'library','总结已发送，书库尚未确认对话链接。请查看原对话，不要重复发送。');
+    s.message='总结请求已发送，但页面已关闭且本次ChatGPT链接未确认，尚未入书库；已保留视频待办，不会重发总结';}s.tasks=s.tasks.filter(t=>t.tabId!==tabId||t.chatgptUrl||t.sent);}).catch(()=>{});});
 chrome.runtime.onStartup?.addListener(()=>{_videoLibrary.drain().catch(()=>{});});

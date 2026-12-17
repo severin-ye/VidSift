@@ -8,7 +8,7 @@
   let _lastConversationTask = null;
   const cancelledTasks = new Set();
   function assertNotCancelled(taskId) { if (taskId && cancelledTasks.has(taskId)) throw new Error(_lastConversationTask?.taskId===taskId&&_lastConversationTask.submitted?'总结已发送；扩展已停止后续处理，请查看原 ChatGPT 对话，不要重复提交':'任务已取消，未自动发送'); }
-  function reportTarget(msg, ok, error, chatgptUrl) { if (msg.taskId) chrome.runtime.sendMessage({type:'VIDSIFT_TARGET_DONE',taskId:msg.taskId,ok,...(error?{error}:{}),...(chatgptUrl?{chatgptUrl}:{})}).catch(() => {}); }
+  function reportTarget(msg, ok, error, chatgptUrl) { if (msg.taskId) chrome.runtime.sendMessage({type:'VIDSIFT_TARGET_DONE',taskId:msg.taskId,ok,...(_lastConversationTask?.taskId===msg.taskId?{sent:_lastConversationTask.submitted?true:_lastConversationTask.sendClicked?undefined:false}:{}),...(error?{error}:{}),...(chatgptUrl?{chatgptUrl}:{})}).catch(() => {}); }
   function readComposerText(editor = findTextarea()) {
     return editor?.value ?? editor?.innerText ?? editor?.textContent ?? '';
   }
@@ -498,6 +498,7 @@
           }
           if (button && !button.disabled) {
             clickedEditor = editor;
+            if(taskId&&_lastConversationTask?.taskId===taskId)_lastConversationTask.sendClicked=true;
             button.click();
           }
         } catch (error) {

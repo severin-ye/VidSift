@@ -68,16 +68,16 @@
   async abandon(taskId){return this.mutate(s=>{s.tasks=s.tasks.filter(t=>t.taskId!==taskId||t.sent);});}
   async submitted(taskId,sender){
    let task=await this.mutate(s=>{const t=s.tasks.find(t=>t.taskId===taskId&&t.tabId===sender.tab?.id);if(t){t.sent=true;t.sentAt=t.sentAt||this.now();s.message='已发送总结请求，正在等待可回访的ChatGPT链接';return structuredClone(t);}});
-   if(task?.chatgptUrl)await this.queue(task,task.chatgptUrl);
+   if(task?.chatgptUrl)return this.queue(task,task.chatgptUrl);
   }
   async confirmed(taskId,sender,url){
    const canonical=conversationUrl(url);if(!canonical)return;
    const task=await this.mutate(s=>{const t=s.tasks.find(t=>t.taskId===taskId&&t.tabId===sender.tab?.id);if(t){t.chatgptUrl=canonical;return structuredClone(t);}});
-   if(task?.sent)await this.queue(task,canonical);
+   if(task?.sent)return this.queue(task,canonical);
   }
   async queue(task,url){
    const record=makeRecord(task.source,url,{now:this.now});record.createdAt=task.createdAt;
-   await this.mutate(s=>{const current=s.tasks.find(t=>t.taskId===task.taskId&&t.sent);if(!current)return;current.chatgptUrl=record.chatgptUrl;const existing=s.pending.find(p=>p.id===record.id);if(!existing&&s.pending.length>=20){s.message='视频书库待保存记录已满，请在设置中重试；当前链接仍已保留';return;}if(!existing)s.pending.push(record);s.tasks=s.tasks.filter(t=>t.taskId!==task.taskId);s.message='视频总结信息已在本地排队，等待知行批注书库接收';});
+   return this.mutate(s=>{const current=s.tasks.find(t=>t.taskId===task.taskId&&t.sent);if(!current)return;current.chatgptUrl=record.chatgptUrl;const existing=s.pending.find(p=>p.id===record.id);if(!existing&&s.pending.length>=20){s.message='视频书库待保存记录已满，请在设置中重试；当前链接仍已保留';return;}if(!existing)s.pending.push(record);s.tasks=s.tasks.filter(t=>t.taskId!==task.taskId);s.message='视频总结信息已在本地排队，等待知行批注书库接收';return record;});
   }
   drain(recordId){
    if(this.draining)return recordId?this.draining.then(()=>this.drain(recordId)):this.draining;

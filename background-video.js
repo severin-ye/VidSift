@@ -34,7 +34,7 @@ function waitForTarget(task,tabId){
   const pulse=setInterval(()=>{chrome.runtime.getPlatformInfo?.().catch(()=>{});},20000);
   const finish=()=>clearInterval(pulse);
   const timer=setTimeout(()=>{finish();_targetCompletions.delete(task.id);reject(new Error('当前总结等待超时，已保留目标页面；请检查处理状态，已发送的总结不要重复提交'));},30*60*1000);
-  _targetCompletions.set(task.id,{tabId,resolve:payload=>{finish();clearTimeout(timer);_targetCompletions.delete(task.id);resolve(payload);},reject:e=>{finish();clearTimeout(timer);_targetCompletions.delete(task.id);reject(e);}});
+  _targetCompletions.set(task.id,{tabId,task,resolve:payload=>{finish();clearTimeout(timer);_targetCompletions.delete(task.id);resolve(payload);},reject:e=>{finish();clearTimeout(timer);_targetCompletions.delete(task.id);reject(e);}});
  });
 }
 async function sendVideoChatGPT(data){
@@ -69,7 +69,7 @@ async function transcribeVideo(audio,data,notify,signal){
   if(speech?.speechStatus==='none'){diagnoseTask(data.task,'audio.no_speech');return {srt:'',speechStatus:'none'};}
   if(speech?.speechStatus!=='present')throw new Error('本机人声检测状态尚未确认，已停止发送');
  }
- if(data.transcribeService==='groq'){
+ if(data.transcribeService==='groq')return withSummarySlot('groq',data.task,async()=>{
   if(!data.localAudio||typeof data.task.client.transcribeGroq!=='function')throw new Error('本机程序不支持Groq转写，请更新本包本机程序');
   if(signal.aborted)throw new Error('视频处理已取消');
   if(!data.task.nativeCapabilities?.includes('speech-vad-v1'))throw new Error('本机程序缺少可靠人声检测，请更新到本包5.14.0本机程序后重试；未上传或发送');
@@ -90,7 +90,7 @@ async function transcribeVideo(audio,data,notify,signal){
   if(result.speechStatus==='none'){diagnoseTask(data.task,'groq.no_speech');return {srt:'',speechStatus:'none'};}
   if(!result.srt?.trim())throw new Error('Groq没有返回有效逐字稿，未发送到ChatGPT');
   diagnoseTask(data.task,'groq.completed',{duration:result.duration,elapsedMs:result.elapsedMs,originalBytes:result.inputBytes,outputBytes:result.uploadedBytes,subtitleCount:result.segmentCount});return result.srt;
- }
+ });
  if(data.localAudio){
   _localTranscription||=new LocalTranscription({runtime:chrome.runtime,storage:chrome.storage.local,ensureOffscreen:ensureOffscreenDocument});
   return _localTranscription.start({taskId:data.task.id,descriptor:data.localAudio,client:data.task.client,model:data.model,device:data.device,settings:data.localSettings,signal,onProgress:text=>{diagnoseTask(data.task,'local.progress',{phase:'transcription'});notify('STATUS',text);}});
@@ -121,6 +121,10 @@ const _videoWorkflow=new VideoWorkflow({
  saveLocalMedia:(task,result,settings)=>(_localMediaCache??=new LocalMediaCache(chrome.storage.local)).save(task,result,settings),
  finishLocalMedia:(task,status)=>(_localMediaCache??=new LocalMediaCache(chrome.storage.local)).finish(task,status),
  diagnostic:diagnoseTask,
+ onStart:task=>{
+  const job=_summaryQueue.find(j=>j.taskKey===task.taskKey&&j.running);
+  if(job)job.task=task;
+ },
  identify:VidSiftPlatforms.identify,toSrt:VidSiftPlatforms.toSrt,normalize:ScreenshotSettings.normalize,normalizeAudio:AudioSettings.normalize,
  getTab:id=>chrome.tabs.get(id),client:()=>new NativeMediaClient(),existing:_getActiveTranscribeTask,
  resolveSource:async tab=>(await VidSiftCurrentVideo.discover(chrome,tab,{capture:false})).source,
@@ -198,7 +202,7 @@ async function startVideoSummary(msg,notify){
  _setActiveTranscribeTask(taskKey,'video','已接收视频，正在后台取得字幕...');
  const configuration=(async()=>{await DouyinLocalSettings.migrate(chrome.storage.local);return chrome.storage.local.get(['selfHostedApiUrl','selfHostedApiToken','transcribeService','localModel','localDevice','douyinLocalSettings','groqSettings']);})();
  configuration.catch(()=>{});
- // Capture only metadata in parallel. Provider work and GPT generation stay FIFO.
+ task.tempChat=!!msg.tempChat;
  const preparation=(async()=>{const captured=await captureTaskSource(task);const source=task.source.platform==='bilibili'?await prepareBilibiliSource(task,msg,captured):captured.source;task.source=source;diagnoseTask(task,'source.prepared',{hasImage:!!source.coverUrl});return {source,pageSource:captured.pageSource};})();
  preparation.catch(()=>{});
  task.summaryQueued=true;msg.summaryQueued=true;
@@ -215,7 +219,7 @@ async function startVideoSummary(msg,notify){
   const {title,subtitle}=prepared.source;
   if(subtitle&&!ScreenshotSettings.normalize(msg.screenshotSettings).enabled){
    await handleTask({...msg,taskType:'chatgpt',biliTabId:tabId,videoTitle:title,bvid:source.videoId,file:{name:source.videoId+'.srt',content:VidSiftPlatforms.toSrt(subtitle.body)}},(type,text)=>{
-    if(msg.collect)_updateActiveTranscribeTask(taskKey,text);
+    _updateActiveTranscribeTask(taskKey,text);
     notify(type,text);
    },task);
   }else{
@@ -268,13 +272,16 @@ chrome.runtime.onMessage.addListener((msg,sender,sendResponse)=>{
  }
  if(msg.type==='VIDSIFT_TARGET_DONE'){
   const target=_targetCompletions.get(msg.taskId);
-  if(target&&target.tabId===sender.tab?.id){_diagnostics.record(msg.taskId,msg.ok?'target.completed':'target.failed',{accepted:!!msg.ok,category:msg.ok?'success':VidSiftDiagnostics.category(msg.error)},sender.tab.id);if(msg.ok)target.resolve({transcript:msg.transcript,chatgptUrl:msg.chatgptUrl});else target.reject(new Error(msg.error||'目标页面上传失败'));}
-  sendResponse({ok:!!target});return false;
+  if(target&&target.tabId===sender.tab?.id){
+   if(msg.sent===true)target.task.delivery='sent';
+   if(msg.sent===false&&!target.submitted)target.task.delivery='unsent';
+   _diagnostics.record(msg.taskId,msg.ok?'target.completed':'target.failed',{accepted:!!msg.ok,category:msg.ok?'success':VidSiftDiagnostics.category(msg.error)},sender.tab.id);if(msg.ok)target.resolve({transcript:msg.transcript,chatgptUrl:msg.chatgptUrl});else target.reject(new Error(msg.error||'目标页面上传失败'));}
+  sendResponse({ok:!!target&&target.tabId===sender.tab?.id});return false;
  }
  if(msg.type==='VIDSIFT_TARGET_SENT'){
   const target=_targetCompletions.get(msg.taskId);
   const ok=target?.tabId===sender.tab?.id&&!!target;
-  if(ok){target.submitted=true;_diagnostics.record(msg.taskId,'target.submitted',{accepted:true},sender.tab.id);const taskKey=_targetSourceTabs.get(sender.tab.id)?.taskKey;_updateActiveTranscribeTask(taskKey,'总结已发送，正在等待本次 ChatGPT 生成完成；后续视频仍在排队');}
+  if(ok){target.submitted=true;target.task.delivery='sent';_diagnostics.record(msg.taskId,'target.submitted',{accepted:true},sender.tab.id);const taskKey=_targetSourceTabs.get(sender.tab.id)?.taskKey;_updateActiveTranscribeTask(taskKey,'总结已发送，正在等待本次 ChatGPT 生成完成');}
   sendResponse({ok});return false;
  }
  if(msg.type==='CANCEL_VIDEO_TASK'){
@@ -283,6 +290,7 @@ chrome.runtime.onMessage.addListener((msg,sender,sendResponse)=>{
   if(target?.sourceLocked&&(_videoWorkflow.tasks.get(taskKey)||_legacyGuard.get(taskKey))?.id!==target.id){sendResponse({ok:false});return false;}
   const cancelled=_videoWorkflow.cancel(taskKey);const legacy=_legacyGuard.cancel(taskKey);
   if(legacy){if(legacy.targetTabId)chrome.tabs.sendMessage(legacy.targetTabId,{type:'VIDSIFT_CANCEL_UPLOAD',taskId:legacy.id}).catch(()=>{});_targetCompletions.get(legacy.id)?.reject(new Error('视频任务已取消'));_clearActiveTranscribeTask(taskKey);}
+  pumpSummaryTasks();
   sendResponse({ok:cancelled||!!legacy});return false;
  }
  if(msg.type==='VIDSIFT_SOURCE_CHANGED'){
@@ -305,5 +313,5 @@ chrome.tabs.onUpdated.addListener((id,change)=>{
 chrome.tabs.onRemoved.addListener(id=>{
  _targetSourceTabs.delete(id);
  for(const pending of [..._videoWorkflow.tasks.values(),..._legacyGuard.tasks.values()])if(pending.tabId===id){pending.sourceClosed=true;diagnoseTask(pending,'source.closed');}
- for(const target of _targetCompletions.values())if(target.tabId===id)target.reject(new Error('目标页面已关闭，未完成发送'));
+ for(const target of _targetCompletions.values())if(target.tabId===id)target.reject(new Error(target.submitted?'目标页面已关闭，无法确认生成结果，请勿重复发送':'目标页面已关闭，请检查原任务状态'));
 });

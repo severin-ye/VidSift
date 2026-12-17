@@ -24,7 +24,7 @@
    if(this.tasks.has(taskKey)||d.existing(taskKey))throw new Error('当前视频已有任务进行中，请等待或取消');
    if(msg.source?.key&&msg.source.key!==source.key)throw new Error('已采集作品与点击的视频不一致，未发送内容');
    const task={tabId,taskKey,sourceLocked:msg.sourceLocked===true,source:{...msg.source,...source,...(msg.source?.frameUrl?{frameUrl:msg.source.frameUrl,frameId:msg.source.frameId,videoIndex:msg.source.videoIndex,pageUrl:msg.source.pageUrl}:{})},id:'video_'+Date.now()+'_'+Math.random().toString(36).slice(2),diagnosticId:msg.diagnosticId,summaryQueued:msg.summaryQueued===true,sourceClosed:msg.sourceClosed===true,cancelled:false,controller:new AbortController()};
-   this.tasks.set(taskKey,task);d.lock(taskKey,'video','正在提取视频内容...');
+   task.tempChat=!!msg.tempChat;this.tasks.set(taskKey,task);d.onStart?.(task);d.lock(taskKey,'video','正在提取视频内容...');
    const log=(stage,value)=>{try{d.diagnostic?.(task,stage,value);}catch{}};log('task.started');
    const status=(type,text)=>{if(this.tasks.get(taskKey)===task)d.lock(taskKey,'video',text);notify(type,text);};let assets=[],localAudio,localOutcome='failed';
    try{
@@ -59,6 +59,7 @@
     if(d.normalize(msg.screenshotSettings).enabled && !(result.images||[]).length) throw new Error('图片提取未得到可用画面，已停止自动发送；可关闭图片提取后重试');
     if(result.frameInfo?.mode==='interval' && result.frameInfo.interval>d.normalize(msg.screenshotSettings).interval)status('STATUS','为覆盖全程并满足拼图上限，实际截图间隔已调整为 '+result.frameInfo.interval+' 秒');
     const context={platform:result.platform||source.platform,videoId:result.videoId,title:result.title||msg.source?.title||source.videoId,url:msg.sourceUrl,duration:result.duration,coverUrl:result.coverUrl||pageSource?.coverUrl||msg.source?.coverUrl||''};
+    task.summaryTitle=context.title;
     const attachments=[];
     for(const image of result.images||[]){await this.assertLive(task);attachments.push(await task.client.readAsset(image.assetId));}
     let visualOnly=false;

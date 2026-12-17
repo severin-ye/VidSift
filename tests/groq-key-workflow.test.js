@@ -1,7 +1,7 @@
 const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
 const source=fs.readFileSync('background-video.js','utf8');
 function fixture({capable=true,noSpeech=false}={}){let finish,calls=0,live=true;const gate=new Promise(r=>{finish=r;});
- const context=vm.createContext({groqCredentialPrompt:()=>({ensure:()=>gate}),_videoWorkflow:{assertLive:async()=>{if(!live)throw Error('源视频已切换');}},diagnoseTask(){}});
+ const context=vm.createContext({withSummarySlot:(name,task,run)=>{assert.equal(name,"groq");return run();},groqCredentialPrompt:()=>({ensure:()=>gate}),_videoWorkflow:{assertLive:async()=>{if(!live)throw Error('源视频已切换');}},diagnoseTask(){}});
  vm.runInContext(source.slice(source.indexOf('async function transcribeVideo('),source.indexOf('const _videoWorkflow=')),context);
  const task={nativeCapabilities:capable?['speech-vad-v1']:[],client:{detectSpeech:async()=>({speechStatus:noSpeech?'none':'present'}),transcribeGroq:async()=>{calls++;if(noSpeech)return {srt:'',speechStatus:'none'};if(calls===1)throw Error('未配置 GROQ_API_KEY');return{srt:'valid transcript',speechStatus:'present'};}}};
  return {run:()=>context.transcribeVideo(null,{transcribeService:'groq',localAudio:{},task},()=>{},new AbortController().signal),finish,calls:()=>calls,switchSource:()=>{live=false;}};

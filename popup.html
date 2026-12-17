@@ -29,6 +29,12 @@
       </form>
     </dialog>
   </section>
+  <section id="tasks" hidden aria-labelledby="taskHeading">
+    <h2 id="taskHeading">任务列表</h2>
+    <p id="taskError" role="alert"></p>
+    <ul id="taskRows"></ul>
+    <button type="button" id="taskNotify" hidden>开启桌面通知</button>
+  </section>
   <!-- Options -->
   <div class="option-area" id="optionArea" style="display:none">
     <label class="checkbox-label"><input type="checkbox" id="screenshotCheckbox"><span id="screenshotLabel">图片提取·关</span></label>
@@ -68,6 +74,7 @@
 <script src="audio-settings.js"></script>
 <script src="douyin-local-settings.js"></script>
 <script src="popup-summary.js"></script>
+<script src="task-list.js"></script>
 <script src="popup.js"></script>
 </body>
 </html>

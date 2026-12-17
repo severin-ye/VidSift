@@ -65,7 +65,7 @@ function waitForTabLoad(tabId, timeout = 120_000) {
 // Poll until ChatGPT content script reports ready (textarea present).
 // Background tabs hydrate slowly (visibility-gated), so wait generously.
 // Returns 'ready' | 'timeout'
-async function ensureChatGPTReady(tabId, timeout = 600_000, assertLive) {
+async function ensureChatGPTReady(tabId, timeout = 600_000, assertLive, task) {
   const intervalMs = 1000;
   const deadline = performance.now() + timeout;
   while (performance.now() < deadline) {
@@ -78,7 +78,11 @@ async function ensureChatGPTReady(tabId, timeout = 600_000, assertLive) {
     if (response?.error) {
       // Human verification is a waiting state, not a reason to lose or resend a job.
       if (!response.waitingForVerification) throw new Error(response.error);
-      overlayMsg(tabId,{type:'EXT_STATUS',text:'当前总结正在等待 ChatGPT 访问验证；请在此页面完成验证，插件会自动继续，后续视频仍在排队。'});
+      if(task && !task.verifying){
+        task.verifying=true;
+        void summaryNotice(task,'verify','ChatGPT 需要访问验证，请打开页面完成验证。');
+        overlayMsg(tabId,{type:'EXT_STATUS',text:'请完成 ChatGPT 访问验证，此任务会自动继续。'});
+      }
     }
     await new Promise(r => setTimeout(r, intervalMs));
   }
@@ -111,6 +115,7 @@ function _setActiveTranscribeTask(biliTabId, taskType, statusText) {
   if (biliTabId == null || !_isAudioTranscribeTask(taskType)) return;
   _lastTranscribeTaskMap.delete(biliTabId);
   _activeTranscribeTaskMap.set(biliTabId, { taskType, statusText });
+  summaryChanged();
 }
 
 function _updateActiveTranscribeTask(biliTabId, statusText) {
@@ -118,6 +123,7 @@ function _updateActiveTranscribeTask(biliTabId, statusText) {
   const current = _activeTranscribeTaskMap.get(biliTabId);
   if (!current) return;
   current.statusText = statusText;
+  summaryChanged();
 }
 
 function _clearActiveTranscribeTask(biliTabId) {
@@ -224,7 +230,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     const legacy = _legacyGuard.get(taskKey);
     const result={sourceTabId,cancelTabId:target?msg.tabId:sourceTabId,sourceKey:(_videoWorkflow.tasks.get(taskKey)||legacy)?.source.key,active:!!task||!!(legacy&&!legacy.cancelled),...(_lastTranscribeTaskMap.get(taskKey)||{}),...(task||{}),...(!task&&legacy&&!legacy.cancelled?{taskType:'legacy',statusText:legacy.statusText||'正在处理当前视频内容'}:{})};
     const position=_summaryQueue.findIndex(job=>job.taskKey===taskKey);
-    if(position>=0){result.queuePosition=position+1;result.queueCount=_summaryQueue.length;result.statusText=(result.statusText||'正在处理视频')+`（队列 ${position+1}/${_summaryQueue.length}）`;}
+    if(position>=0){result.queuePosition=position+1;result.queueCount=_summaryQueue.length;result.statusText=(result.statusText||'正在处理视频')+`（任务 ${position+1}/${_summaryQueue.length}）`;}
     sendResponse(result);
     return false;
   }
@@ -462,44 +468,18 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 // 打开 ChatGPT 标签页并发送文件（核心逻辑，供多处复用）
 // 返回 { ok: boolean, error?: string }
 const _summaryQueue=[];
-let _summaryQueueRunning=false;
-function updateSummaryQueue(){
-  _summaryQueue.forEach((job,index)=>{
-    const text=index===0&&_summaryQueueRunning?'正在处理当前总结，后续视频按顺序等待':`总结已加入队列，前面还有 ${index} 个视频`;
-    if(job.task)job.task.statusText=text;
-    _updateActiveTranscribeTask(job.taskKey,text);
-  });
-}
+importScripts('summary-tasks.js');
 async function _openChatGPTAndSend(data){
   const task=data.legacyTask||data.task;
-  if(task?.summaryQueued)return _dispatchChatGPTAndSend(data);
-  return runSummaryJob(data,()=>_dispatchChatGPTAndSend(data));
-}
-function runSummaryJob(data,run){
-  const task=data.legacyTask||data.task;
-  return new Promise((resolve,reject)=>{
-    _summaryQueue.push({task,sourceTabId:data.biliTabId,taskKey:task?.taskKey??data.biliTabId,resolve,reject,data,run});
-    updateSummaryQueue();void drainSummaryQueue();
+  const send=()=>withSummarySlot('chatgpt',task,async()=>{
+    const result=await _dispatchChatGPTAndSend(data);
+    if(!result.ok)throw Error(result.error);
+    if(result.completion)await result.completion;
+    return result;
   });
+  return task?.summaryQueued ? send() : runSummaryJob(data,send);
 }
-async function drainSummaryQueue(){
-  if(_summaryQueueRunning)return;
-  _summaryQueueRunning=true;
-  const pulse=setInterval(()=>{chrome.runtime.getPlatformInfo?.().catch(()=>{});},20000);
-  try{
-    while(_summaryQueue.length){
-      updateSummaryQueue();const job=_summaryQueue[0];
-      try{
-        if(job.task?.cancelled)throw new Error('视频任务已取消，已跳过排队项');
-        const result=await job.run();
-        if(result?.ok&&result.completion)await result.completion;
-        job.resolve(result);
-      }catch(error){job.reject(error);}
-      finally{_summaryQueue.shift();}
-    }
-  }finally{clearInterval(pulse);_summaryQueueRunning=false;}
-}
-async function _dispatchChatGPTAndSend({ file, attachments, taskId, legacyTask, beforeDispatch, beforePrepare, source, openerTabId, bgOpen, tempChat, biliTabId, videoTitle, bvid, collect=false }) {
+async function _dispatchChatGPTAndSend({ file, attachments, taskId, legacyTask, task=legacyTask, beforeDispatch, beforePrepare, source, openerTabId, bgOpen, tempChat, biliTabId, videoTitle, bvid, collect=false }) {
   let targetTabId = null;
   let finishingCollection=false;
   const activated=new Set();
@@ -512,12 +492,17 @@ async function _dispatchChatGPTAndSend({ file, attachments, taskId, legacyTask, 
 
     const tab = await createTaskTarget(url,!bgOpen&&!collect,biliTabId??openerTabId,!collect);
     targetTabId = tab.id;
+    if(task){task.summaryTab=tab.id;task.tempChat=!!tempChat;task.summaryTitle=videoTitle;}
     if(tab.active)activated.add(tab.id);
     await waitForTabLoad(targetTabId);
 
     overlayMsg(targetTabId, { type: 'EXT_STATUS', text: '正在连接 ChatGPT...' });
     await _pageBridge.ensure(targetTabId,'chatgpt');
-    const readyResult = await ensureChatGPTReady(targetTabId,600_000,legacyTask?()=>_legacyGuard.check(legacyTask):beforePrepare);
+    const readyResult = await ensureChatGPTReady(targetTabId,600_000,legacyTask?()=>_legacyGuard.check(legacyTask):beforePrepare,task);
+    if(task?.verifying && readyResult==='ready'){
+      task.verifying=false;
+      void clearSummaryNotice(task.id,'verify');
+    }
     if (readyResult !== 'ready') {
       const errMsg = '无法连接到 ChatGPT 页面，请刷新 chatgpt.com 后重试。';
       overlayMsg(targetTabId, { type: 'EXT_ERROR', text: errMsg });
@@ -533,6 +518,7 @@ async function _dispatchChatGPTAndSend({ file, attachments, taskId, legacyTask, 
     const completion = beforeDispatch ? beforeDispatch(targetTabId) : legacyTask ? waitForTarget(legacyTask,targetTabId) : null;
     if(collect&&!completion)throw Error('当前任务无法确认后台收藏完成，未发送总结');
     if (completion) completion.catch(() => {});
+    if(task)task.delivery='unknown';
     const accepted=await chrome.tabs.sendMessage(targetTabId, {
       type: 'VIDSIFT_CHATGPT_PREPARE_PROMPT',
       attachments, taskId, source:source||legacyTask?.source, libraryEligible, awaitGeneration:true, collect,
@@ -554,7 +540,7 @@ async function _dispatchChatGPTAndSend({ file, attachments, taskId, legacyTask, 
     }).finally(()=>chrome.tabs.onActivated.removeListener(onActivated));
     return {ok:true,targetTabId,completion:saved};
   } catch (e) {
-    if(taskId)_videoLibrary.abandon(taskId).catch(()=>{});
+    if(taskId){_targetCompletions.get(taskId)?.reject(e);_videoLibrary.abandon(taskId).catch(()=>{});}
     if (targetTabId) overlayMsg(targetTabId, { type: 'EXT_ERROR', text: `错误：${e.message}` });
     return { ok: false, error: e.message };
   } finally {
@@ -760,6 +746,7 @@ async function handleTask(msg, notify, legacyTask) {
     }
   } catch (e) {
     if(legacyTask)_targetCompletions.get(legacyTask.id)?.reject(e);
+    if(legacyTask?.summaryQueued){_updateActiveTranscribeTask(legacyTask.taskKey,e.message);throw e;}
     notify('ERROR', `错误：${e.message}`); // 通知 popup 重新启用按钮并展示错误
     if (biliTabId) {
       overlayMsg(biliTabId, { type: 'EXT_ERROR', text: `错误：${e.message}` });
