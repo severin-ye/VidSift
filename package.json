@@ -3,7 +3,7 @@
   "version": "5.16.0",
   "private": true,
   "description": "B站、YouTube、抖音内容提取并发送到 ChatGPT / AI Studio",
-  "license": "MIT",
+  "license": "SEE LICENSE IN LICENSE",
   "scripts": {
     "test": "node --test --test-concurrency=1 tests/*.test.js",
     "test:native": "python -m unittest discover -s tests/native -v",

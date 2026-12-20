@@ -16,7 +16,7 @@
 <p align="center">
   <img src="https://img.shields.io/badge/Chrome%20%2F%20Edge-Manifest%20V3-4285F4?style=flat-square" alt="Chrome / Edge · Manifest V3">
   <img src="https://img.shields.io/badge/status-experimental-orange?style=flat-square" alt="测试阶段">
-  <a href="./LICENSE"><img src="https://img.shields.io/badge/license-MIT-green?style=flat-square" alt="MIT License"></a>
+  <a href="./LICENSE"><img src="https://img.shields.io/badge/license-MITNC--1.0-green?style=flat-square" alt="MITNC-1.0"></a>
 </p>
 
 <p align="center">
@@ -373,9 +373,9 @@ npm run release
 - 如只想查看计划，可运行 `npm run release -- -DryRun`，该模式不会打包、推送或修改发布资产。
 - 自动创建的版本默认标为测试版；本地脚本不会把既有版本强行改为稳定版。
 
-## 开源协议与致谢
+## 许可与致谢
 
-- VidSift 采用 [MIT License](LICENSE)，分发时请保留许可证及原作者署名。
+- Severin Ye 的原创代码采用 [MIT + NO CLAUDE（MITNC-1.0）](LICENSE)。该源码可用许可允许商用，Anthropic 等协议列明的主体除外。第三方内容沿用原许可。分发时请保留完整许可及原作者署名。
 - 项目基于 [ayanamist/bilibili-subtitle-to-chatgpt](https://github.com/ayanamist/bilibili-subtitle-to-chatgpt) 改造，保留原版的字幕处理、提示词设置和网页交接基础。
 - 本机媒体处理参考了 [JefferyHcool/BiliNote](https://github.com/JefferyHcool/BiliNote)，采用内容与许可记录见 [native/THIRD_PARTY.md](native/THIRD_PARTY.md)。
 - 第三方来源说明见 [THIRD_PARTY.md](THIRD_PARTY.md)，原版 README 见 [docs/README.upstream.md](docs/README.upstream.md)。
