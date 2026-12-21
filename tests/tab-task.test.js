@@ -94,6 +94,80 @@ test('closing the source preserves its task and target, explicit cancellation st
  assert.equal(vm.runInContext('_targetCompletions.size',f.context),0);
 });
 
+const closedId='11111111-2222-4333-8444-555555555555';
+const closedUrl='https://chatgpt.com/c/'+closedId;
+const closedMessage='目标页面已关闭，无法确认生成结果，请勿重复发送';
+const completedProof={ok:true,status:'completed',conversationId:closedId,requestMessageId:'request-1',assistantMessageId:'reply-1'};
+
+test('closing a submitted target rechecks the original request without sending again',async()=>{
+ const f=fixture(),ctx=f.context;
+ const messages=[];
+ const timer=ctx.setTimeout;
+ ctx.setTimeout=(fn,ms)=>timer(fn,ms===5000?0:ms);
+ ctx.chrome.tabs.query=async()=>[{id:30,url:'https://chatgpt.com/'}];
+ ctx.chrome.tabs.get=async id=>({id,url:'https://chatgpt.com/',status:'complete'});
+ ctx.chrome.scripting={executeScript:async()=>{}};
+ ctx.chrome.tabs.sendMessage=async (tab,msg)=>{
+  messages.push([tab,msg.type,msg.id]);
+  if(msg.type==='VIDSIFT_SUMMARY_READER_PING')return {ok:true};
+  return messages.length===2?{ok:true,status:'pending',conversationId:closedId}:completedProof;
+ };
+ const done=vm.runInContext("waitForTarget({id:'sent',tabId:7,summaryTab:20},20)",ctx);
+ const sender={tab:{id:20},url:closedUrl,frameId:0};
+ await f.dispatch({type:'VIDSIFT_TARGET_SENT',taskId:'sent'},sender);
+ const binding={type:'VIDSIFT_TARGET_BOUND',taskId:'sent',chatgptUrl:closedUrl,requestMessageId:'request-1'};
+ assert.equal((await f.dispatch(binding,{...sender,tab:{id:99}}))?.ok??false,false);
+ await f.dispatch(binding,sender);
+ f.closeTab(20);
+ await done;
+ assert.deepEqual(messages,[[30,'VIDSIFT_SUMMARY_READER_PING',undefined],[30,'VIDSIFT_VERIFY_SAVED_SUMMARY',closedId],[30,'VIDSIFT_VERIFY_SAVED_SUMMARY',closedId]]);
+ assert.equal(vm.runInContext('_targetCompletions.size',ctx),0);
+});
+
+test('unverified or temporary tasks never reuse another reply or open a reader for a missing binding',async()=>{
+ for(const [submitted,tempChat,bound] of [[false,false,false],[true,true,false],[true,false,false],[true,false,true]]){
+  const f=fixture(),ctx=f.context;
+  let reads=0;
+  ctx.verifySummaryIds=async()=>{reads++;return [{...completedProof,requestMessageId:'different'}];};
+  const task={id:'guard',tabId:7,summaryTab:20,tempChat};
+  if(bound)Object.assign(task,{chatgptUrl:closedUrl,requestMessageId:'request-1'});
+  const done=ctx.waitForTarget(task,20);
+  if(submitted)await f.dispatch({type:'VIDSIFT_TARGET_SENT',taskId:'guard'},{tab:{id:20}});
+  f.closeTab(20);
+  await assert.rejects(done,/目标页面已关闭/);
+  assert.equal(reads,bound?1:0);
+ }
+});
+
+test('old closed-page notices clear only on matching completed proof, preserving failures and saves',async()=>{
+ const f=fixture(),ctx=f.context,api=ctx.chrome;
+ const old={id:'old',kind:'sent',at:10,chatgptUrl:closedUrl,message:closedMessage};
+ const other=[{...old,id:'failed',message:'生成失败'},{...old,id:'save',kind:'library'},{...old,id:'missing',chatgptUrl:null}];
+ await api.storage.local.set({summaryAttention:[old,...other]});
+ const badge=[];
+ api.action={setBadgeBackgroundColor:async()=>{},setBadgeText:async({text})=>badge.push(text)};
+ const remaining=async()=>Array.from((await api.storage.local.get('summaryAttention')).summaryAttention,n=>n.id);
+ for(const proof of [{...completedProof,status:'pending'},{...completedProof,conversationId:'other'},{...completedProof,assistantMessageId:null},completedProof]){
+  ctx.verifySummaryIds=async ids=>{assert.deepEqual([...ids],[closedId]);return [proof];};
+  await vm.runInContext('recheckClosedNotices()',ctx);
+  assert.deepEqual(await remaining(),proof===completedProof?['failed','save','missing']:['old','failed','save','missing']);
+ }
+ assert.equal(badge.at(-1),'3');
+});
+
+test('a late close check cannot clear a replaced notice or another request in the same conversation',async()=>{
+ const ctx=fixture().context,store=ctx.chrome.storage.local;
+ const old={id:'check',at:1,kind:'sent',message:closedMessage,chatgptUrl:closedUrl,requestMessageId:'request-1'};
+ const changed={...old,requestMessageId:'request-2'};
+ await store.set({summaryAttention:[old]});
+ ctx.verifySummaryIds=async()=>{
+  await store.set({summaryAttention:[changed]});
+  return [completedProof];
+ };
+ await ctx.recheckClosedNotices();
+ assert.deepEqual((await store.get('summaryAttention')).summaryAttention,[changed]);
+});
+
 test('delayed Douyin source-change notification cannot cancel the current matching work',async()=>{
  const f=fixture();f.context.chrome.tabs.get=async id=>({id,url:'https://www.douyin.com/video/111'});
  vm.runInContext(`globalThis.modern={id:'modern',tabId:7,source:VidSiftPlatforms.identify('https://www.douyin.com/video/111'),controller:new AbortController(),cancelled:false};_videoWorkflow.tasks.set(7,modern);`,f.context);

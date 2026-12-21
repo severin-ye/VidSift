@@ -1106,6 +1106,12 @@
           submitted=true;
           _lastConversationTask.submitted=true;
           if(msg.awaitGeneration)chrome.runtime.sendMessage({type:'VIDSIFT_TARGET_SENT',taskId:msg.taskId}).catch(()=>{});
+          if(msg.awaitGeneration&&!msg.tempChat&&!msg.collect){
+            const task=_lastConversationTask;
+            libraryBinding.promise.then(id=>{
+              if(id&&task.requestMessageId)return chrome.runtime.sendMessage({type:'VIDSIFT_TARGET_BOUND',taskId:msg.taskId,chatgptUrl:location.origin+'/c/'+id,requestMessageId:task.requestMessageId});
+            }).catch(()=>{});
+          }
           if(msg.awaitGeneration){
             generation=waitForSummaryGeneration(msg,libraryBinding,temporaryFinished).then(async id=>{
               if(!msg.collect){reportTarget(msg,true);return;}

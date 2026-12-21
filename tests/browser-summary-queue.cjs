@@ -35,7 +35,7 @@ async function fixtureResponse(event){
   const cid=url.pathname.split('/').at(-1),conversation=conversations.get(cid);
   if(conversation){
    if(event.request.method==='PATCH')return Response.json({ok:true});
-   return Response.json({conversation_id:cid,title:'Fixture title already generated',create_time:conversation.created,mapping:{user:{message:conversation.message},reply:{parent:'user',message:{author:{role:'assistant'},status:failed.has(cid)?'failed':finished.has(cid)?'finished_successfully':'in_progress',end_turn:finished.has(cid),content:{content_type:'text',parts:['A synthetic completed summary']}}}}});
+   return Response.json({conversation_id:cid,title:'Fixture title already generated',create_time:conversation.created,mapping:{user:{message:conversation.message},reply:{parent:'user',message:{id:'reply-'+cid,author:{role:'assistant'},status:failed.has(cid)?'failed':finished.has(cid)?'finished_successfully':'in_progress',end_turn:finished.has(cid),content:{content_type:'text',parts:['A synthetic completed summary']}}}}});
   }
 
   return new Response('',{status:404});
@@ -207,6 +207,35 @@ async function syncSite(){
   assert.equal(await worker.evaluate(async id=>(await _videoLibrary.read()).pending.some(t=>t.id===id),retryId),false);
   report.checks.push('failed target opens its own conversation; retry of a pending library record sends no chat request');
   report.checks.push('three concurrent generations by default; fourth replaces a failed middle job; one badge and task across popup reopen; dismiss clears badge; independent settings persist');
+  const lastSource=await context.newPage();
+  await lastSource.goto('https://www.bilibili.com/video/BVtest00000J');
+  await control.evaluate(async url=>{
+   const tab=(await chrome.tabs.query({})).find(t=>t.url===url);
+   const port=chrome.runtime.connect({name:'vidsift-video'});
+   window.lastNotes=[];port.onMessage.addListener(m=>lastNotes.push(m));window.lastPort=port;
+   port.postMessage({type:'START_VIDEO_TASK',sourceUrl:url,openerTabId:tab.id,bgOpen:true,tempChat:false,screenshotSettings:{enabled:false}});
+  },lastSource.url());
+  await until(()=>sends===8);
+  const lastId=[...conversations.keys()].at(-1),lastUrl='https://chatgpt.com/c/'+lastId;
+  await until(()=>worker.evaluate(url=>_summaryQueue.some(j=>j.task.chatgptUrl===url&&j.task.requestMessageId),lastUrl));
+  const target=context.pages().find(p=>p.url()===lastUrl);assert(target);
+  await target.close();
+  await until(()=>worker.evaluate(()=>_summaryQueue.some(j=>j.task.statusText?.includes('正在核对'))&&_summaryReader!==null));
+  finished.add(lastId);
+  await until(()=>control.evaluate(()=>lastNotes.some(m=>m.type==='DONE')));
+  assert.equal(await control.evaluate(()=>lastNotes.some(m=>m.type==='ERROR')),false);
+  assert.equal(await worker.evaluate(async()=>chrome.action.getBadgeText({})),'');
+  report.checks.push('closing a submitted ChatGPT tab still confirms its own completed reply without resend or badge');
+  await worker.evaluate(async chatgptUrl=>{
+   const item={id:'old-version',kind:'sent',temporary:false,at:Date.now(),title:'old task',chatgptUrl,message:'目标页面已关闭，无法确认生成结果，请勿重复发送'};
+   await chrome.storage.local.set({summaryAttention:[item]});
+   await paintBadge(1);
+  },lastUrl);
+  await tasks.reload();
+  await until(()=>worker.evaluate(async()=>!(await readNotices()).length&&!(await chrome.action.getBadgeText({}))));
+  assert.equal(sends,8);
+  assert.equal(await control.evaluate(async()=>(await chrome.storage.local.get('customPrompt')).customPrompt),'Summarize this synthetic test subtitle.');
+  report.checks.push('opening the task list reconciles a 5.16.0 closed-page notice, keeps the prompt and sends nothing');
  }
  report.passed=true;
 }catch(error){report.diagnostics=await worker?.evaluate(async()=>(await chrome.storage.local.get('vidsiftTaskDiagnostics')).vidsiftTaskDiagnostics?.tasks.map(t=>[t.videoId,t.events.map(e=>e.stage)])).catch(()=>null);report.notifications=await control?.evaluate(()=>window.notes).catch(()=>[]);report.targets=await control?.evaluate(()=>chrome.tabs.query({})).then(tabs=>tabs.map(t=>({id:t.id,url:t.url,title:t.title}))).catch(()=>[]);report.queue=await worker?.evaluate(()=>_summaryQueue.map(j=>({id:j.task?.id,status:j.task?.statusText,cancelled:j.task?.cancelled}))).catch(()=>[]);report.library=await worker?.evaluate(()=>_videoLibrary.status()).catch(()=>null);report.error=error.stack;process.exitCode=1;}finally{

@@ -33,7 +33,11 @@ function waitForTarget(task,tabId){
   // Only active target jobs keep the worker alive; ordinary popup ports do not.
   const pulse=setInterval(()=>{chrome.runtime.getPlatformInfo?.().catch(()=>{});},20000);
   const finish=()=>clearInterval(pulse);
-  const timer=setTimeout(()=>{finish();_targetCompletions.delete(task.id);reject(new Error('当前总结等待超时，已保留目标页面；请检查处理状态，已发送的总结不要重复提交'));},30*60*1000);
+  const timer=setTimeout(()=>{
+   const closed=_targetCompletions.get(task.id)?.closed;
+   finish();_targetCompletions.delete(task.id);
+   reject(new Error(closed?closedSummaryMessage:'当前总结等待超时，已保留目标页面；请检查处理状态，已发送的总结不要重复提交'));
+  },30*60*1000);
   _targetCompletions.set(task.id,{tabId,task,resolve:payload=>{finish();clearTimeout(timer);_targetCompletions.delete(task.id);resolve(payload);},reject:e=>{finish();clearTimeout(timer);_targetCompletions.delete(task.id);reject(e);}});
  });
 }
@@ -278,6 +282,14 @@ chrome.runtime.onMessage.addListener((msg,sender,sendResponse)=>{
    _diagnostics.record(msg.taskId,msg.ok?'target.completed':'target.failed',{accepted:!!msg.ok,category:msg.ok?'success':VidSiftDiagnostics.category(msg.error)},sender.tab.id);if(msg.ok)target.resolve({transcript:msg.transcript,chatgptUrl:msg.chatgptUrl});else target.reject(new Error(msg.error||'目标页面上传失败'));}
   sendResponse({ok:!!target&&target.tabId===sender.tab?.id});return false;
  }
+ if(msg.type==='VIDSIFT_TARGET_BOUND'){
+  const target=_targetCompletions.get(msg.taskId),url=VidSiftVideoLibrary.conversationUrl(msg.chatgptUrl);
+  const ok=!!target?.submitted&&target.tabId===sender.tab?.id&&sender.frameId===0&&/^https:\/\/chatgpt\.com\//.test(sender.url||'')&&
+   !target.task.tempChat&&!!url&&(!target.task.chatgptUrl||target.task.chatgptUrl===url)&&
+   !target.task.requestMessageId&&typeof msg.requestMessageId==='string'&&/^[\w-]{1,100}$/.test(msg.requestMessageId);
+  if(ok)Object.assign(target.task,{chatgptUrl:url,requestMessageId:msg.requestMessageId});
+  sendResponse({ok});return false;
+ }
  if(msg.type==='VIDSIFT_TARGET_SENT'){
   const target=_targetCompletions.get(msg.taskId);
   const ok=target?.tabId===sender.tab?.id&&!!target;
@@ -310,8 +322,26 @@ chrome.tabs.onUpdated.addListener((id,change)=>{
  const task=_videoWorkflow.tasks.get(id);if(!task||!change.url)return;
  if(VidSiftPlatforms.identify(change.url)?.key!==task.source.key)verifySourceChange(task).catch(()=>{});
 });
-chrome.tabs.onRemoved.addListener(id=>{
+async function closedTarget(target,windowClosing){
+ const {task}=target;
+ if(!target.submitted)return target.reject(Error('目标页面已关闭，请检查原任务状态'));
+ target.closed=true;
+ const valid=()=>_targetCompletions.get(task.id)===target&&!task.cancelled;
+ if(!windowClosing&&!task.tempChat&&task.requestMessageId&&task.chatgptUrl){
+  summaryStatus(task,'目标页面已关闭，正在核对原 ChatGPT 对话');
+  const id=task.chatgptUrl.split('/').at(-1);
+  try{
+   const [proof]=await verifySummaryIds([id],valid,true);
+   if(valid()&&confirmedSummary(task,proof)){
+    diagnoseTask(task,'target.completed',{accepted:true,category:'success'});
+    return target.resolve({chatgptUrl:task.chatgptUrl});
+   }
+  }catch{/* A missing reader is not evidence of completion. */}
+ }
+ if(valid())target.reject(Error(closedSummaryMessage));
+}
+chrome.tabs.onRemoved.addListener((id,info)=>{
  _targetSourceTabs.delete(id);
  for(const pending of [..._videoWorkflow.tasks.values(),..._legacyGuard.tasks.values()])if(pending.tabId===id){pending.sourceClosed=true;diagnoseTask(pending,'source.closed');}
- for(const target of _targetCompletions.values())if(target.tabId===id)target.reject(new Error(target.submitted?'目标页面已关闭，无法确认生成结果，请勿重复发送':'目标页面已关闭，请检查原任务状态'));
+ for(const target of _targetCompletions.values())if(target.tabId===id)void closedTarget(target,info?.isWindowClosing);
 });

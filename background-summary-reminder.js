@@ -53,10 +53,31 @@ async function releaseSummaryReader(reader){
  reader.users--;if(reader.users)return;
  reader.closing=true;reader.closed=closeOwnedSummaryReader(reader).finally(()=>{if(_summaryReader===reader.entry)_summaryReader=null;});await reader.closed;
 }
-async function verifySummaryIds(ids,valid=()=>true){
+async function verifySummaryIds(ids,valid=()=>true,waitPending=false){
  if(!valid())throw Error('视频已切换，已取消旧总结核验');
  const reader=await acquireSummaryReader();const results=new Array(ids.length);let index=0;
- try{await Promise.all(Array.from({length:Math.min(2,ids.length)},async()=>{while(index<ids.length&&valid()){const i=index++,id=ids[i];if(!await takeSummarySlot(valid))return;try{if(!valid())return;const proof=await summaryDeadline(chrome.tabs.sendMessage(reader.tabId,{type:'VIDSIFT_VERIFY_SAVED_SUMMARY',id}),18000);results[i]=proof?.ok?proof:{status:'unknown',conversationId:id,reason:proof?.error||'ChatGPT核验入口未响应'};}catch{results[i]={status:'unknown',conversationId:id,reason:'对应总结对话核验超时，请稍后刷新'};}finally{releaseSummarySlot();}}}));if(!valid())throw Error('视频已切换，已取消旧总结核验');return results.filter(Boolean);}
+ async function check(){
+  while(index<ids.length&&valid()){
+   const i=index++,id=ids[i];
+   do{
+    if(!await takeSummarySlot(valid))return;
+    try{
+     if(!valid())return;
+     const proof=await summaryDeadline(chrome.tabs.sendMessage(reader.tabId,{type:'VIDSIFT_VERIFY_SAVED_SUMMARY',id}),18000);
+     results[i]=proof?.ok?proof:{status:'unknown',conversationId:id,reason:proof?.error||'ChatGPT核验入口未响应'};
+    }catch{results[i]={status:'unknown',conversationId:id,reason:'对应总结对话核验超时，请稍后刷新'};}
+    finally{releaseSummarySlot();}
+    // Only a live task may wait, within its original cancellation and timeout limits.
+    if(!waitPending||results[i].status!=='pending'||results[i].conversationId!==id||!valid())break;
+    await new Promise(resolve=>setTimeout(resolve,5000));
+   }while(valid());
+  }
+ }
+ try{
+  await Promise.all(Array.from({length:Math.min(2,ids.length)},check));
+  if(!valid())throw Error('视频已切换，已取消旧总结核验');
+  return results.filter(Boolean);
+ }
  finally{await releaseSummaryReader(reader);}
 }
 function summarySenderSource(sender){

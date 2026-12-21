@@ -117,12 +117,14 @@ function dispatchSummaryTasks(){
 }
 
 const noticeKey='summaryAttention', notificationId='vidsift-summary-attention';
+const closedSummaryMessage='目标页面已关闭，无法确认生成结果，请勿重复发送';
 let noticeWrites=Promise.resolve(), desktopTimer;
 const summaryViewers=new Set();
 let viewRefresh;
 chrome.runtime.onConnect.addListener(port=>{
   if(port.name!=='summary-view'||port.sender?.id!==chrome.runtime.id||port.sender.url?.split('#')[0]!==chrome.runtime.getURL('popup.html'))return;
   summaryViewers.add(port);
+  void recheckClosedNotices();
   port.onDisconnect.addListener(()=>summaryViewers.delete(port));
 });
 function summaryChanged(){
@@ -139,7 +141,8 @@ function summaryInfo(task){
   return {
     id:task.id, title:String(task.summaryTitle||task.source?.title||task.source?.videoId||'视频总结').slice(0,140)+(part>1?' · P'+part:''),
     platform:task.source?.platform, videoUrl:video?.url, tab:task.summaryTab, temporary:!!task.tempChat,
-    chatgptUrl:task.tempChat?undefined:task.chatgptUrl
+    chatgptUrl:task.tempChat?undefined:task.chatgptUrl,
+    requestMessageId:task.tempChat?undefined:task.requestMessageId
   };
 }
 async function readNotices(){
@@ -147,6 +150,34 @@ async function readNotices(){
   const session=await chrome.storage.session?.get(noticeKey);
   return [...(session?.[noticeKey]||[]),...(local[noticeKey]||[])].sort((a,b)=>b.at-a.at);
 }
+function confirmedSummary(item,proof){
+  return proof?.status==='completed'&&proof.conversationId===item.chatgptUrl.split('/').at(-1)&&
+    !!proof.assistantMessageId&&!!proof.requestMessageId&&(!item.requestMessageId||item.requestMessageId===proof.requestMessageId);
+}
+let closedNoticeCheck;
+function recheckClosedNotices(){
+  if(closedNoticeCheck)return closedNoticeCheck;
+  closedNoticeCheck=(async()=>{
+    const notices=(await readNotices()).filter(n=>n.kind==='sent'&&!n.temporary&&n.message===closedSummaryMessage&&
+      n.chatgptUrl&&VidSiftVideoLibrary.conversationUrl(n.chatgptUrl)===n.chatgptUrl);
+    if(!notices.length)return;
+    // Older notices have no message ID. The reader requires a unique initial request.
+    const proofs=await verifySummaryIds([...new Set(notices.map(n=>n.chatgptUrl.split('/').at(-1)))]);
+    const confirmed=notices.filter(n=>proofs.some(p=>confirmedSummary(n,p)));
+    if(!confirmed.length)return;
+    await editNotices(items=>{
+      let changed=false;
+      for(const n of confirmed){
+        const i=items.findIndex(item=>item.id===n.id&&item.at===n.at&&item.kind===n.kind&&item.message===n.message&&
+          !item.temporary&&item.chatgptUrl===n.chatgptUrl&&item.requestMessageId===n.requestMessageId);
+        if(i>=0){items.splice(i,1);changed=true;}
+      }
+      if(changed)return false;
+    });
+  })().catch(()=>{/* Keep unresolved notices for the next task-list visit. */}).finally(()=>{closedNoticeCheck=null;});
+  return closedNoticeCheck;
+}
+chrome.runtime.onInstalled?.addListener(()=>{void recheckClosedNotices();});
 async function paintBadge(count){
   if(!chrome.action)return;
   await chrome.action.setBadgeBackgroundColor({color:'#B42318'});
