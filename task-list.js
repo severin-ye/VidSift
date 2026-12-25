@@ -4,6 +4,13 @@
   if(page)document.documentElement.classList.add('task-page');
   const panel=document.getElementById('tasks'), rows=document.getElementById('taskRows');
   const error=document.getElementById('taskError'), enable=document.getElementById('taskNotify');
+  const toggle=document.getElementById('taskToggle');
+  function showProgress(expanded){
+    toggle.setAttribute('aria-expanded',String(expanded));
+    toggle.textContent=expanded?'收起进行中的任务':'展开进行中的任务';
+    rows.classList.toggle('show-progress',expanded);
+  }
+  toggle.onclick=()=>showProgress(toggle.getAttribute('aria-expanded')!=='true');
   const permission={permissions:['notifications']};
   const labels={active:'处理中',verify:'等待验证',unsent:'未发送',unknown:'发送状态待核实',sent:'已发送 · 请检查结果',library:'书库待保存'};
   const platforms={bilibili:'B站',youtube:'YouTube',douyin:'抖音'};
@@ -59,7 +66,22 @@
         const items=[...data.notices,...data.active];
         panel.hidden=!items.length&&!page;
         document.getElementById('taskHeading').textContent=items.length?'任务列表 · '+data.notices.length+' 待处理 · '+data.active.length+' 进行中':'暂无待处理或进行中的任务';
-        rows.replaceChildren(...items.map(makeRow));
+        toggle.hidden=page||!data.active.length;
+        if(!data.active.length)showProgress(false);
+        const focused=rows.contains(document.activeElement)?document.activeElement:null;
+        const id=focused?.closest('li')?.dataset.taskId;
+        const next=items.map(item=>{
+          const row=makeRow(item);
+          row.dataset.taskId=item.id;
+          return row;
+        });
+        rows.replaceChildren(...next);
+        if(focused){
+          const same=next.find(row=>row.dataset.taskId===id);
+          const button=[...(same?.querySelectorAll('button')||[])].find(b=>b.textContent===focused.textContent);
+          const fallback=toggle.hidden?document.getElementById('taskHeading'):toggle;
+          (button||fallback).focus({preventScroll:true});
+        }
       }
       enable.hidden=await chrome.permissions.contains(permission);
     }catch(e){panel.hidden=false;error.textContent=e.message;}

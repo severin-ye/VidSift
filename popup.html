@@ -29,12 +29,7 @@
       </form>
     </dialog>
   </section>
-  <section id="tasks" hidden aria-labelledby="taskHeading">
-    <h2 id="taskHeading">任务列表</h2>
-    <p id="taskError" role="alert"></p>
-    <ul id="taskRows"></ul>
-    <button type="button" id="taskNotify" hidden>开启桌面通知</button>
-  </section>
+
   <!-- Options -->
   <div class="option-area" id="optionArea" style="display:none">
     <label class="checkbox-label"><input type="checkbox" id="screenshotCheckbox"><span id="screenshotLabel">图片提取·关</span></label>
@@ -63,6 +58,14 @@
 
   <!-- Error Box -->
   <div class="error-box" id="errorBox"></div>
+
+  <section id="tasks" hidden aria-labelledby="taskHeading">
+    <h2 id="taskHeading" tabindex="-1">任务列表</h2>
+    <p id="taskError" role="alert"></p>
+    <button type="button" id="taskToggle" aria-expanded="false" aria-controls="taskRows" hidden>展开进行中的任务</button>
+    <ul id="taskRows"></ul>
+    <button type="button" id="taskNotify" hidden>开启桌面通知</button>
+  </section>
 
 </div>
 
