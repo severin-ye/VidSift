@@ -1096,7 +1096,7 @@ def diagnostics():
             versions[key] = importlib.metadata.version(package)
         except importlib.metadata.PackageNotFoundError:
             versions[key] = None
-    return {'version': '5.14.0', 'capabilities':['speech-vad-v1'], 'ffmpeg': bool(find_ffmpeg()), **versions}
+    return {'version': '5.18.0', 'capabilities':['speech-vad-v1'], 'ffmpeg': bool(find_ffmpeg()), **versions}
 
 
 def normalize_audio_settings(value=None):

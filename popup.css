@@ -149,3 +149,21 @@ html:not(.task-page) #taskRows:not(.show-progress) li:not(.attention) { display:
 #taskError:empty { display:none; }
 #taskRows .attention { border-inline-start:3px solid #a52219; padding-inline:8px; }
 #tasks :focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+
+:root { --text-muted:#5c6670; }
+:where(a,button,input,select,textarea):focus-visible { outline:2px solid #00634b; outline-offset:2px; }
+.container, .option-area, .action-area, #summaryPanel, #tasks { min-width:0; overflow-wrap:anywhere; }
+#summaryRatingField, #summaryRemoveDialog form { flex-wrap:wrap; }
+#summaryPanel :is(button,select), #tasks button, .action-area button { min-height:36px; white-space:normal; }
+#summaryTitle, #summaryCurrent, #summaryRemoveText, #summaryList li { white-space:normal; overflow-wrap:anywhere; }
+#summaryRemoveDialog { position:fixed; margin:auto; max-height:calc(100dvh - 2rem); padding:1rem; overflow:auto; }
+#summaryRemoveDialog form { margin-top:1rem; }
+#summaryList, #taskRows { overscroll-behavior:contain; }
+.task-page .container { width:100%; margin:clamp(.5rem,3vh,2rem) auto; }
+.task-page #taskHeading { font-size:1.25rem; margin-bottom:.75rem; }
+.task-page #taskRows li { padding-block:1rem; }
+@media (max-width:359px) { html, body { width:100%; } }
+@media (max-height:460px) {
+  html:not(.task-page) #taskRows, #summaryList { max-height:42dvh; }
+  .action-area { gap:.4rem; }
+}

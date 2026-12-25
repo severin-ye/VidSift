@@ -98,7 +98,7 @@
         'position:fixed;top:16px;right:16px;z-index:999999;' +
         'background:#1a73e8;color:#fff;padding:10px 16px;border-radius:8px;' +
         'font-size:14px;font-family:system-ui,sans-serif;box-shadow:0 2px 8px rgba(0,0,0,.3);' +
-        'max-width:360px;line-height:1.4;transition:opacity .3s;';
+        'box-sizing:border-box;max-width:min(360px,calc(100vw - 32px));max-height:min(38dvh,240px);overflow:auto;overflow-wrap:anywhere;line-height:1.4;transition:opacity .3s;';
     }
     // document_start: body may not exist yet; attach/re-attach when available
     if (!statusOverlay.parentNode) {
@@ -270,7 +270,7 @@
     retryFailedButton?.remove();
     const button = document.createElement('button'); retryFailedButton = button;
     button.textContent = `重试失败附件：${error.attachment.name}`;
-    button.style.cssText = 'position:fixed;right:16px;bottom:80px;z-index:999999;padding:10px;background:#1a73e8;color:white;border:0;border-radius:8px;cursor:pointer';
+    button.style.cssText = 'position:fixed;right:16px;bottom:80px;z-index:999999;box-sizing:border-box;max-width:calc(100vw - 32px);min-height:40px;padding:10px;background:#1a73e8;color:white;border:0;border-radius:8px;cursor:pointer';
     button.addEventListener('click', async () => {
       if (_taskActive) return;
       button.disabled = true;

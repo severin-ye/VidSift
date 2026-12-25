@@ -269,10 +269,39 @@ html, body {
   color: #c53030;
   border: 1px solid #feb2b2;
 }
+.container { width:100%; max-width: 72rem; padding:clamp(1rem,3vw,2rem); margin-inline:auto; gap:1rem; overflow-wrap:anywhere; }
+.settings-outline h1 { font-size:clamp(1.35rem,3vw,1.8rem); letter-spacing:-.025em; }
+.settings-outline nav { display:flex; gap:.25rem 1.125rem; flex-wrap:wrap; margin-top:.625rem; border-bottom:1px solid var(--border); }
+.settings-outline nav a { padding:.7rem 0; font-size:.9rem; color:#00634b; text-underline-offset:.24em; }
+.section-title { font-size:1.05rem; line-height:1.4; scroll-margin-top:1.2rem; }
+.section-divider { margin:.375rem 0; }
+.form-group, .prompts-row, .parallel-controls, .btn-row, .radio-group, .radio-top { min-width:0; flex-wrap:wrap; }
+.prompt-area { flex:1 1 24rem; }
+.prompt-textarea { min-height:clamp(12rem,46dvh,28rem); line-height:1.6; }
+.container :is(input,select,textarea,button,.radio-label,.local-subsection) { min-width:0; max-width:100%; }
+.container :is(button,select,input:not([type=checkbox],[type=radio])) { min-height:40px; height:auto; }
+.hint, .radio-desc, .save-status { line-height:1.6; max-width:72ch; white-space:normal; }
+@media (max-width:36rem) {
+  .btn-row > button { flex:1 1 auto; }
+  .btn-row .save-status { flex-basis:100%; }
+  .container :is(select,textarea,input:not([type=checkbox],[type=radio])) { font-size:1rem; }
+  .parallel-controls label { flex-wrap:wrap; }
+}
 </style>
 </head>
 <body>
 <div class="container">
+  <header class="settings-outline">
+    <h1>视频总结设置</h1>
+    <nav aria-label="设置分区">
+      <a href="#parallelTitle">总结与提醒</a>
+      <a href="#transcription-title">音轨与转写</a>
+      <a href="#audio-title">音频</a>
+      <a href="#screenshot-title">图片</a>
+      <a href="#library-title">书库</a>
+      <a href="#prompt-title">提示词</a>
+    </nav>
+  </header>
 
   <section aria-labelledby="parallelTitle">
     <h2 class="section-title" id="parallelTitle">视频总结与提醒</h2>
@@ -290,7 +319,7 @@ html, body {
     </div>
   </section>
   <!-- 音频转写服务配置 -->
-  <div class="section-title">音轨处理与 Groq 设置</div>
+  <h2 class="section-title" id="transcription-title">音轨处理与 Groq 设置</h2>
   <div class="local-subsection" id="douyinLocalBlock">
     <p>B站、YouTube、抖音共用下方转写方式：优先已有字幕，需要转写时默认 Groq，完成后交给 GPT；失败不会自动切换到 Google。</p>
 
@@ -484,10 +513,10 @@ html, body {
   <hr class="section-divider">
 
   <!-- 自定义提示词 -->
-  <div class="section-title">自定义提示词</div>
+  <h2 class="section-title" id="prompt-title">自定义提示词</h2>
   <div class="prompts-row">
     <div class="prompt-area">
-      <div class="prompt-col-title">ChatGPT提示词</div>
+      <label for="promptTextarea" class="prompt-col-title">ChatGPT 提示词</label>
       <textarea class="prompt-textarea" id="promptTextarea"></textarea>
       <div class="btn-row">
         <button class="save-btn" id="saveBtn">保存</button>
@@ -496,7 +525,7 @@ html, body {
       </div>
     </div>
     <div class="prompt-area">
-      <div class="prompt-col-title">AI Studio提示词</div>
+      <label for="aiStudioPromptTextarea" class="prompt-col-title">AI Studio 提示词</label>
       <textarea class="prompt-textarea" id="aiStudioPromptTextarea"></textarea>
       <div class="btn-row">
         <button class="save-btn" id="saveAIStudioBtn">保存</button>
