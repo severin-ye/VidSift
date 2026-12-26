@@ -1,3 +1,8 @@
+// An action popup sizes itself from its contents before it has a stable viewport.
+if (chrome.extension?.getViews?.({type:'popup'}).includes(window)) {
+  document.documentElement.classList.add('toolbar-popup');
+}
+
 let isRunning = false;
 let canClose = false;
 let cachedVideoInfo = null;  // { bvid, aid, cid }
@@ -50,7 +55,7 @@ tempChatCheckbox.checked = localStorage.getItem('tempChat') === 'true';
 document.getElementById('tempChatLabel').textContent=tempChatCheckbox.checked?'临时聊天·开':'临时聊天·关';
 forceAIStudioCheckbox.checked = localStorage.getItem('forceAIStudio') === 'true';
 bgOpenCheckbox.checked = localStorage.getItem('bgOpen') === 'true';
-document.getElementById('bgOpenLabel').textContent=bgOpenCheckbox.checked?'GPT后台打开·开':'GPT后台打开·关';
+document.getElementById('bgOpenLabel').textContent=bgOpenCheckbox.checked?'GPT 后台打开·开':'GPT 后台打开·关';
 
 // Save checkbox state on change
 tempChatCheckbox.addEventListener('change', () => {
@@ -61,13 +66,17 @@ tempChatCheckbox.addEventListener('change', () => {
 // 根据 transcribeService 和字幕状态更新按钮文案与复选框文案
 function updateUI() {
   collectBtn.disabled = runBtn.disabled || isRunning;
+  const forceName = currentPlatform !== 'bilibili' || screenshotCheckbox.checked ? '始终使用音频处理'
+    : transcribeService === 'selfhosted' ? '始终音频转写'
+    : transcribeService === 'local' ? '始终本地推理'
+    : transcribeService === 'groq' ? '始终用 Groq 转写' : '始终使用 AI Studio';
+  forceAIStudioLabelText.textContent = forceName + (forceAIStudioCheckbox.checked ? '·开' : '·关');
   if (activeTranscribeTask?.active) {
     runBtn.textContent = '视频处理进行中';
     return;
   }
   if (runBtn.disabled) return;
   if (currentPlatform !== 'bilibili' || screenshotCheckbox.checked) {
-   forceAIStudioLabelText.textContent = '始终使用音频处理';
    runBtn.textContent = screenshotCheckbox.checked ? '提取内容与图片并发送' : '提取字幕或音频并发送';
    return;
   }
@@ -76,7 +85,6 @@ function updateUI() {
 
   if (transcribeService === 'selfhosted') {
     // 自建服务场景
-    forceAIStudioLabelText.textContent = '始终音频转写';
     if (noSubtitle || forceChecked) {
       runBtn.textContent = '音频转写并发送到ChatGPT';
     } else {
@@ -84,18 +92,15 @@ function updateUI() {
     }
   } else if (transcribeService === 'local') {
     // 本地推理场景
-    forceAIStudioLabelText.textContent = '始终本地推理';
     if (noSubtitle || forceChecked) {
       runBtn.textContent = '本地推理并发送到 ChatGPT';
     } else {
       runBtn.textContent = '发送字幕到 ChatGPT';
     }
   } else if (transcribeService === 'groq') {
-    forceAIStudioLabelText.textContent = '始终用 Groq 转写';
     runBtn.textContent = noSubtitle || forceChecked ? 'Groq 转写并发送到 ChatGPT' : '发送字幕到 ChatGPT';
   } else {
     // 用户显式选择 AI Studio
-    forceAIStudioLabelText.textContent = '始终使用 AI Studio';
     if (noSubtitle || forceChecked) {
       runBtn.textContent = '转写音频并交给 ChatGPT 整理';
     } else {
@@ -111,7 +116,7 @@ forceAIStudioCheckbox.addEventListener('change', () => {
 
 bgOpenCheckbox.addEventListener('change', () => {
   localStorage.setItem('bgOpen', bgOpenCheckbox.checked);
-  document.getElementById('bgOpenLabel').textContent=bgOpenCheckbox.checked?'GPT后台打开·开':'GPT后台打开·关';
+  document.getElementById('bgOpenLabel').textContent=bgOpenCheckbox.checked?'GPT 后台打开·开':'GPT 后台打开·关';
 });
 
 // Set initial UI based on restored checkbox state
@@ -372,7 +377,7 @@ collectBtn.addEventListener('click', () => run(true));
       updateUI();
       if (cachedHasSubtitle) {
         forceAIStudioLabel.style.display = '';
-        setStatus(`发现 ${subtitle.lan} 字幕 `);
+        setStatus(subtitle.lan === 'ai-zh' ? '已识别 AI 中文字幕' : `已识别 ${subtitle.lan} 字幕`);
       } else {
         setStatus('未发现可用字幕');
       }

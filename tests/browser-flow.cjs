@@ -27,7 +27,7 @@ document.querySelector('button').addEventListener('click',()=>{window.sent.push(
  report.version=context.browser()?.version();
  await context.route('https://www.bilibili.com/**',r=>r.fulfill({contentType:'text/html',body:'<!doctype html><title>VidSift受控视频</title><video></video>'}));
  await context.route('https://api.bilibili.com/**',r=>{
-  const u=r.request().url();const data=u.includes('/view?')?{code:0,data:{aid:123,cid:456,title:'受控视频',duration:20,pages:[{cid:456,duration:20}]}}:u.includes('/playurl?')?{code:0,data:{dash:{audio:[{bandwidth:1,baseUrl:'https://fixture.bilivideo.com/audio.m4a',backupUrl:[]}]}}}:{code:0,data:{subtitle:{subtitles:audioFlow?[]:[{lan:'zh-CN',subtitle_url:'https://aisubtitle.hdslb.com/fixture.json'}]}}};
+  const u=r.request().url();const data=u.includes('/view?')?{code:0,data:{bvid:'BV1uLpn6AEtS',aid:123,cid:456,title:'受控视频',duration:20,pages:[{cid:456,duration:20}]}}:u.includes('/playurl?')?{code:0,data:{dash:{audio:[{bandwidth:1,baseUrl:'https://fixture.bilivideo.com/audio.m4a',backupUrl:[]}]}}}:{code:0,data:{subtitle:{subtitles:audioFlow?[]:[{lan:'zh-CN',subtitle_url:'https://aisubtitle.hdslb.com/fixture.json'}]}}};
   return r.fulfill({contentType:'application/json',body:JSON.stringify(data)});
  });
  await context.route('https://aisubtitle.hdslb.com/**',r=>r.fulfill({contentType:'application/json',body:JSON.stringify({body:[{from:0.1,to:2.25,content:'Edge字幕发送回归验证'}]})}));

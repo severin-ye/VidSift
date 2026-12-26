@@ -51,6 +51,8 @@ async function until(read,why){const end=Date.now()+15000;while(Date.now()<end){
  const worker=context.serviceWorkers().find(w=>w.url().includes(id));
  const external=msg=>control.evaluate(({libraryId,msg})=>chrome.runtime.sendMessage(libraryId,msg),{libraryId,msg});
  await control.evaluate(libraryId=>chrome.storage.local.set({videoLibrarySettings:{enabled:true,reminderEnabled:false,extensionId:libraryId}}),libraryId);
+ const hello=await external({type:'ZHIXING_VIDSIFT_HELLO',version:1});assert.equal(hello.ok,true);
+ const canRemove=hello.capabilities.includes('remove-video-v1');
  for(let n=1;n<=12;n++){
   const record={id:cid(n),title:'同视频总结 '+n,videoUrl,chatgptUrl:chat(n),platform:'bilibili',videoId:'BV1xx411c7mD',coverDataUrl:'',coverUrl:'',createdAt:`2026-11-${String(n).padStart(2,'0')}T00:00:00Z`,updatedAt:`2026-11-${String(n).padStart(2,'0')}T00:00:00Z`};
   assert.equal((await external({type:'ZHIXING_VIDSIFT_SAVE_VIDEO',version:1,record})).ok,true);
@@ -104,26 +106,39 @@ async function until(read,why){const end=Date.now()+15000;while(Date.now()<end){
  await until(async()=>/尚未收录/.test(await panel.locator('#summaryState').innerText()),'unregistered conversation state');assert.equal(await panel.locator('#summaryRating').isEnabled(),false);assert.equal(await panel.locator('#summaryRating').inputValue(),'unknown');
  report.checks.push('missing saved conversation remains explicit unknown with scoring disabled');
  await panel.close();await target.goto(chat(1));panel=await popup();
- await panel.locator('#summaryRemoveCurrent').click();
- await panel.locator('#summaryRemoveDialog button[value="cancel"]').click();
- assert.equal((await external({type:'ZHIXING_VIDSIFT_SUMMARY_CONTEXT',version:1,chatgptUrl:chat(1),limit:10})).ok,true);
- await panel.locator('#summaryRemoveCurrent').click();
- await panel.locator('#summaryRemoveDialog button[value="remove"]').click();
- await target.waitForURL(chat(12));
- assert.equal((await external({type:'ZHIXING_VIDSIFT_SUMMARY_CONTEXT',version:1,chatgptUrl:chat(1),limit:10})).code,'NOT_FOUND');
- report.checks.push('GPT popup cancel preserves current record; confirm removes it and navigates the original tab to a remaining summary');
+ if(canRemove){
+  await panel.locator('#summaryRemoveCurrent').click();
+  await panel.locator('#summaryRemoveDialog button[value="cancel"]').click();
+  assert.equal((await external({type:'ZHIXING_VIDSIFT_SUMMARY_CONTEXT',version:1,chatgptUrl:chat(1),limit:10})).ok,true);
+  await panel.locator('#summaryRemoveCurrent').click();
+  await panel.locator('#summaryRemoveDialog button[value="remove"]').click();
+  await target.waitForURL(chat(12));
+  assert.equal((await external({type:'ZHIXING_VIDSIFT_SUMMARY_CONTEXT',version:1,chatgptUrl:chat(1),limit:10})).code,'NOT_FOUND');
+  report.checks.push('GPT popup cancel preserves current record; confirm removes it and navigates the original tab to a remaining summary');
+ }else{
+  assert.equal(await panel.locator('#summaryRemoveCurrent').isVisible(),false);
+  assert.equal(await panel.locator('[data-remove-summary]').count(),0);
+  assert.equal((await external({type:'ZHIXING_VIDSIFT_SUMMARY_CONTEXT',version:1,chatgptUrl:chat(1),limit:10})).ok,true);
+  await panel.close();
+  report.checks.push('library without remove-video-v1 hides removal controls and keeps the current record');
+ }
  const video=await context.newPage();await video.goto(videoUrl);await video.bringToFront();
  panel=await toolbarPopup(context.browser(),worker);
  await until(async()=>await panel.locator(openButtons).count()===10,'video summary list');
  assert.equal(await panel.locator('#collectBtn').isVisible(),true);
  assert.equal(await panel.locator('#summaryRating').isVisible(),false);
- await panel.locator('[data-remove-summary]').click();
- await panel.locator('#summaryRemoveDialog button[value="remove"]').click();
- await until(async()=>/已从书库移除/.test(await panel.locator('#summaryState').innerText()),'video removal refresh');
- assert.equal((await external({type:'ZHIXING_VIDSIFT_SUMMARY_CONTEXT',version:1,chatgptUrl:chat(12),limit:10})).code,'NOT_FOUND');
+ if(canRemove){
+  await panel.locator('[data-remove-summary]').click();
+  await panel.locator('#summaryRemoveDialog button[value="remove"]').click();
+  await until(async()=>/已从书库移除/.test(await panel.locator('#summaryState').innerText()),'video removal refresh');
+  assert.equal((await external({type:'ZHIXING_VIDSIFT_SUMMARY_CONTEXT',version:1,chatgptUrl:chat(12),limit:10})).code,'NOT_FOUND');
+  report.checks.push('video popup removal refreshes the list and deletes the selected record');
+ }else{
+  assert.equal(await panel.locator('[data-remove-summary]').count(),0);
+ }
  const [opened]=await Promise.all([context.waitForEvent('page'),panel.locator(openButtons).click()]);
- await opened.waitForURL(chat(11));assert.equal(video.url(),videoUrl);
- report.checks.push('video popup shows books with reminder off, removes one member, and opens another in a new tab without leaving the source video');
+ await opened.waitForURL(chat(canRemove?11:12));assert.equal(video.url(),videoUrl);
+ report.checks.push('video popup shows books with reminder off, and opens the latest summary in a new tab without leaving the source video');
  report.passed=true;
 }catch(error){report.error=error.stack;process.exitCode=1;}
 finally{if(context)await context.close();report.contextClosed=true;for(const item of [profile,receiver]){const absolute=path.resolve(item);assert(absolute.startsWith(path.resolve(artifacts)+path.sep));fs.rmSync(absolute,{recursive:true,force:true});}report.profileRemoved=!fs.existsSync(profile);report.receiverRemoved=!fs.existsSync(receiver);fs.writeFileSync(path.join(artifacts,'receipt.json'),JSON.stringify(report,null,2));console.log(JSON.stringify(report,null,2));}})();

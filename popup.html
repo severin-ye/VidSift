@@ -8,6 +8,15 @@
 </head>
 <body>
 <div class="container">
+  <header class="popup-header">
+    <div class="brand"><img src="icons/a3-v1-48.png" width="24" height="24" alt="">知行视频总结</div>
+    <button id="collectBtn" type="button" hidden disabled>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v17l-6-4-6 4z"/></svg>收藏
+    </button>
+    <button id="optionsBtn" type="button">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 3h4l.6 2.3 2 .99 2.4-.7 2 3.5-1.8 1.7v2.4L21 15l-2 3.5-2.4-.7-2 .99L14 21h-4l-.6-2.3-2-.99-2.4.7L3 15l1.8-1.8v-2.4L3 9.1l2-3.5 2.4.7 2-.99z"/><circle cx="12" cy="12" r="3.2"/></svg>设置
+    </button>
+  </header>
 
   <section id="summaryPanel" hidden aria-label="视频总结评分与切换">
     <div id="summaryRatingField">
@@ -17,9 +26,9 @@
     </div>
     <p id="summaryState" role="status" aria-live="polite">正在读取书库…</p>
     <h1 id="summaryTitle"></h1><p id="summaryCurrent"></p>
-    <h2>同视频已保存的总结对话</h2><ul id="summaryList"></ul>
+    <h2 class="summary-heading">同视频已保存的总结对话</h2><ul id="summaryList"></ul>
     <button id="summaryNext" type="button" hidden>下一页</button>
-    <button id="summaryRetry" type="button">重新读取</button>
+    <button id="summaryRetry" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 10a8 8 0 1 0-1 6M20 4v6h-6"/></svg>重新读取</button>
     <dialog id="summaryRemoveDialog" aria-labelledby="summaryRemoveTitle" aria-describedby="summaryRemoveText">
       <h2 id="summaryRemoveTitle">从书库移除这条总结</h2>
       <p id="summaryRemoveText"></p>
@@ -32,27 +41,32 @@
 
   <!-- Options -->
   <div class="option-area" id="optionArea" style="display:none">
-    <label class="checkbox-label"><input type="checkbox" id="screenshotCheckbox"><span id="screenshotLabel">图片提取·关</span></label>
     <label class="checkbox-label">
-      <input type="checkbox" id="tempChatCheckbox">
-      <span id="tempChatLabel" title="默认普通聊天；临时聊天·开时不会保存到知行批注书库">临时聊天·关</span>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="8.3" cy="9" r="1.5"/><path d="m4 18 5-5 3 3 4-5 5 5"/></svg>
+      <span id="screenshotLabel">图片提取·关</span>
+      <input type="checkbox" id="screenshotCheckbox">
     </label>
     <label class="checkbox-label">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20H9l-5 2 .8-5a9 9 0 0 1 9.7-14.1M18 5l1 1m2 3 .2 1.5M21 14l-.6 1.5M18 18l-1.4.9"/><path d="M9 11h.1m3 0h.1m3 0h.1" stroke-width="2.4"/></svg>
+      <span id="tempChatLabel" title="默认普通聊天；临时聊天·开时不会保存到知行批注书库">临时聊天·关</span>
+      <input type="checkbox" id="tempChatCheckbox">
+    </label>
+    <label class="checkbox-label">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 6V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-1"/><rect x="3" y="8" width="13" height="13" rx="2"/><path d="M3 12h13"/></svg>
+      <span id="bgOpenLabel" title="仅决定最终是否切换到 GPT；AI Studio 中间转写始终在后台">GPT 后台打开·关</span>
       <input type="checkbox" id="bgOpenCheckbox">
-      <span id="bgOpenLabel" title="仅决定最终是否切换到GPT；AI Studio中间转写始终在后台">GPT后台打开·关</span>
     </label>
     <label class="checkbox-label" id="forceAIStudioLabel" style="display:none">
-      <input type="checkbox" id="forceAIStudioCheckbox">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 10v4m4-8v12m5-15v18m5-14v10m4-7v4"/></svg>
       <span id="forceAIStudioLabelText"></span>
+      <input type="checkbox" id="forceAIStudioCheckbox">
     </label>
   </div>
 
   <!-- Action -->
   <div class="action-area">
     <button class="run-btn" id="runBtn" disabled>扩展初始化中</button>
-    <button id="collectBtn" type="button" hidden disabled>收藏</button>
-    <button id="cancelBtn" style="display:none;margin-top:8px">取消当前任务</button>
-    <button id="optionsBtn" style="margin-top:8px">设置</button>
+    <button id="cancelBtn" style="display:none">取消当前任务</button>
     <div class="status-text" id="statusText" role="status"></div>
   </div>
 
