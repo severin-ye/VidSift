@@ -269,6 +269,26 @@ class NativeTests(unittest.TestCase):
         for domain in ('douyinvod.com', 'douyin.com', 'bytecdn.cn', 'ibytedtos.com', 'byteimg.com', 'pstatp.com'):
             self.assertEqual(host.validate_douyin_media_url('https://cdn.' + domain + ':443/video'), 'https://cdn.' + domain + ':443/video')
 
+    def test_only_bilibili_media_uses_bounded_ranges(self):
+        with tempfile.TemporaryDirectory() as directory:
+            service = host.Service(Path(directory))
+            job = host.Job('ranges')
+            task = service.store.new_task(job.id)
+            output = task / 'source.m4a'
+            output.touch()
+            bili = 'https://www.bilibili.com/video/BV1abc123456?p=2'
+            with patch.object(job, 'run', return_value=(str(output), '')) as run:
+                for video in (False, True):
+                    service.download(bili, task, job, video=video)
+                    command = run.call_args.args[0]
+                    self.assertEqual(command[command.index('--http-chunk-size') + 1], '4M')
+                    self.assertEqual(command[-2:], ['--', bili])
+                service.ytdlp(bili, task, job, ['--dump-single-json', '--skip-download'])
+                self.assertNotIn('--http-chunk-size', run.call_args.args[0])
+                for url in ('https://youtu.be/abcdefghijk', 'https://www.douyin.com/video/123'):
+                    service.download(url, task, job)
+                    self.assertNotIn('--http-chunk-size', run.call_args.args[0])
+
     def test_metadata_timeout_is_45_seconds_without_changing_download_timeout(self):
         with tempfile.TemporaryDirectory() as directory:
             service = host.Service(Path(directory))
@@ -466,6 +486,7 @@ class NativeTests(unittest.TestCase):
         self.assertNotIn('private', str(error))
         self.assertNotIn('SESSDATA', str(error))
         self.assertEqual(host.failure_category("Unknown encoder 'libmp3lame': Encoder not found"), 'FFmpeg 编解码或输入处理失败')
+        self.assertEqual(host.failure_category('HTTP Error 567: Unknown Status https://cdn.example/?secret=private'), '媒体服务器返回 HTTP 567')
 
     def test_live_and_unknown_duration_stop_before_download(self):
         with tempfile.TemporaryDirectory() as tmp:

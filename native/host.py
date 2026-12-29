@@ -331,6 +331,7 @@ def failure_category(stderr):
         (('http error 412', 'status code 412'), '平台访问限制 HTTP 412'),
         (('http error 403', 'status code 403', 'forbidden'), '平台拒绝访问 HTTP 403'),
         (('http error 404', 'status code 404'), '视频或资源不存在 HTTP 404'),
+        (('http error 567', 'status code 567'), '媒体服务器返回 HTTP 567'),
         (('sign in', 'login required', 'fresh cookies', 'cookies are needed', 'confirm you’re not a bot', "confirm you're not a bot"), '平台要求登录或更新登录信息'),
         (('javascript runtime', 'js runtime', 'n challenge', 'signature solving'), '平台 JavaScript 验证失败'),
         (('timed out', 'timeout'), '网络请求超时'),
@@ -1096,7 +1097,7 @@ def diagnostics():
             versions[key] = importlib.metadata.version(package)
         except importlib.metadata.PackageNotFoundError:
             versions[key] = None
-    return {'version': '5.18.1', 'capabilities':['speech-vad-v1'], 'ffmpeg': bool(find_ffmpeg()), **versions}
+    return {'version': '5.18.2', 'capabilities':['speech-vad-v1'], 'ffmpeg': bool(find_ffmpeg()), **versions}
 
 
 def normalize_audio_settings(value=None):
@@ -1443,6 +1444,9 @@ class Service:
         output = task / ('video.%(ext)s' if video else 'source.%(ext)s')
         selection = json.loads((task / 'audio-selection.json').read_text(encoding='utf-8')) if (task / 'audio-selection.json').exists() else {'selector': audio_format_selector(64)[0]}
         args = (['--max-filesize', str(int(job.max_source_bytes))] if hasattr(job, 'max_source_bytes') else []) + ['-f', 'bv*[height<=720]+ba/b[height<=720]/b' if video else selection['selector'], '-o', str(output), '--print', 'after_move:filepath']
+        # Some Bilibili CDNs return 403/567 for a full GET but serve bounded byte ranges.
+        if validate_url(url) == 'bilibili':
+            args += ['--http-chunk-size', '4M']
         try:
             text, _ = self.ytdlp(url, task, job, args)
         except Cancelled:
