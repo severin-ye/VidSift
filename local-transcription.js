@@ -61,15 +61,22 @@
     if(!block||block.start!==coreStart||block.end!==coreEnd||!Array.isArray(block.chunks)){
      const start=Math.max(0,coreStart-5),end=Math.min(d.duration,coreEnd+5),duration=end-start;
      t.onProgress?.(`正在本地转写：${Math.floor(coreStart)}–${Math.ceil(coreEnd)}秒 / ${Math.ceil(d.duration)}秒（${t.device==='webgpu'?'WebGPU':'WASM'}）`);
-     const audio=await t.client.readPcmWindow(d.fingerprint,start,duration);this._check(t);
-     const raw=Uint8Array.from(atob(audio.base64),c=>c.charCodeAt(0));const samples=Math.round(duration*16000);
+     const audio=await t.client.readPcmWindow(d.fingerprint,start,duration,true);this._check(t);
+     const raw=audio.bytes||Uint8Array.from(atob(audio.base64),c=>c.charCodeAt(0));const samples=Math.round(duration*16000);
      if(audio.encoding!=='f32le'||audio.sampleRate!==16000||audio.samples!==samples||raw.byteLength!==samples*4||Math.abs(audio.start-start)>.001||Math.abs(audio.duration-duration)>.001)throw Error('本地PCM窗口样本或时间范围不一致');
-     const pcm=new Float32Array(raw.buffer);if(pcm.some(x=>!Number.isFinite(x)))throw Error('本地PCM包含无效样本');let chunks=[],inference=null;
-     if(!isSilent(pcm)){
-      const run=async device=>{const requestId=`${t.token}:${index}:${device}`;await this._send(t,'begin',{requestId,byteLength:raw.length});for(let offset=0;offset<raw.length;offset+=196608){let binary='';for(const x of raw.subarray(offset,offset+196608))binary+=String.fromCharCode(x);await this._send(t,'pcm',{requestId,offset,base64:btoa(binary)});}const result=await this._send(t,'run',{requestId,model:MODELS[t.model].repo,revision:MODELS[t.model].revision,device,duration,samples,threads:Math.max(1,Math.min(8,Number(t.settings?.threads)||4))});if(result.requestId!==requestId||result.taskId!==t.taskId)throw Error('本地转写回复与当前窗口不符');const validated=validateOutput(result,pcm,duration);inference={coverage:result.coverage,recoveryPlan:result.recoveryPlan||[],recoveryCoverage:result.recoveryCoverage,noText:result.noText};return validated;};
+     const pcm=new Float32Array(raw.buffer,raw.byteOffset,samples);
+     const measured=audio.bytes&&Number.isFinite(audio.meanSquare)&&audio.meanSquare>=0;
+     if(!measured&&pcm.some(x=>!Number.isFinite(x)))throw Error('本地PCM包含无效样本');
+     const silent=measured?Math.sqrt(audio.meanSquare)<.00001:isSilent(pcm);
+     let chunks=[],inference=null;
+     if(!silent){
+      const run=async device=>{const requestId=`${t.token}:${index}:${device}`;await this._send(t,'begin',{requestId,byteLength:raw.length});for(let offset=0;offset<raw.length;offset+=196608){const part=raw.subarray(offset,offset+196608);let base64;
+       if(typeof part.toBase64==='function')base64=part.toBase64();
+       else{let binary='';for(let i=0;i<part.length;i+=32768)binary+=String.fromCharCode(...part.subarray(i,i+32768));base64=btoa(binary);}
+       await this._send(t,'pcm',{requestId,offset,base64});}const result=await this._send(t,'run',{requestId,model:MODELS[t.model].repo,revision:MODELS[t.model].revision,device,duration,samples,threads:Math.max(1,Math.min(8,Number(t.settings?.threads)||4))});if(result.requestId!==requestId||result.taskId!==t.taskId)throw Error('本地转写回复与当前窗口不符');const validated=validateOutput(result,pcm,duration);inference={coverage:result.coverage,recoveryPlan:result.recoveryPlan||[],recoveryCoverage:result.recoveryCoverage,noText:result.noText};return validated;};
       if(t.device==='webgpu'){try{chunks=await run('webgpu');}catch(e){this._check(t);t.onProgress?.(`WebGPU转写未通过校验，改用WASM：${e.message}`);chunks=await run('wasm');}}else chunks=await run('wasm');
      }
-     block={inference:inference||{coverage:[{start:0,end:duration,samples}],noText:[{start:0,end:duration}],recoveryCoverage:[],kind:'silent'},start:coreStart,end:coreEnd,status:isSilent(pcm)?'silent':'complete',chunks:chunks.filter(c=>{const midpoint=(c.timestamp[0]+c.timestamp[1])/2+start;return midpoint>=coreStart&&midpoint<coreEnd;}).map(c=>({text:c.text.trim(),start:Math.max(coreStart,c.timestamp[0]+start),end:Math.min(coreEnd,c.timestamp[1]+start)})).filter(c=>c.text&&c.end>c.start)};
+     block={inference:inference||{coverage:[{start:0,end:duration,samples}],noText:[{start:0,end:duration}],recoveryCoverage:[],kind:'silent'},start:coreStart,end:coreEnd,status:silent?'silent':'complete',chunks:chunks.filter(c=>{const midpoint=(c.timestamp[0]+c.timestamp[1])/2+start;return midpoint>=coreStart&&midpoint<coreEnd;}).map(c=>({text:c.text.trim(),start:Math.max(coreStart,c.timestamp[0]+start),end:Math.min(coreEnd,c.timestamp[1]+start)})).filter(c=>c.text&&c.end>c.start)};
      this._check(t);cache.blocks[index]=block;cache.updatedAt=Date.now();await this.storage.set({[key]:cache});this._check(t);
     }output.push(...block.chunks);
    }

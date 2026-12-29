@@ -6,7 +6,7 @@ see THIRD_PARTY.md for original sources and full license. No ASR runs here.
 from __future__ import annotations
 
 import base64
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 import html
 import io
 import json
@@ -722,11 +722,17 @@ class Job:
                 raise MediaFailure(failure_category(error.decode('utf-8', errors='replace')), process.returncode)
             return output.decode('utf-8', errors='replace'), error.decode('utf-8', errors='replace')
         finally:
-            if process.poll() is None:
-                self.terminate(process)
-            process.communicate()
-            with self.lock:
-                self.process = None
+            try:
+                if process.poll() is None:
+                    try:
+                        self.terminate(process)
+                    finally:
+                        if process.poll() is None:
+                            process.kill()
+                process.communicate(timeout=10)
+            finally:
+                with self.lock:
+                    self.process = None
 
 
 import hashlib
@@ -1097,7 +1103,7 @@ def diagnostics():
             versions[key] = importlib.metadata.version(package)
         except importlib.metadata.PackageNotFoundError:
             versions[key] = None
-    return {'version': '5.18.2', 'capabilities':['speech-vad-v1'], 'ffmpeg': bool(find_ffmpeg()), **versions}
+    return {'version': '5.18.3', 'capabilities':['speech-vad-v1'], 'ffmpeg': bool(find_ffmpeg()), **versions}
 
 
 def normalize_audio_settings(value=None):
@@ -1193,10 +1199,11 @@ class Service:
         if speech['speechStatus'] == 'none':
             return {'srt':'', 'speechStatus':'none', 'duration':speech.get('duration'), 'model':model, 'segmentCount':0, 'inputBytes':speech.get('inputBytes', 0), 'uploadedBytes':0}
         fingerprint = request.get('fingerprint')
-        cache, pin, temporary = self.local_audio, None, None
+        cache = self.local_audio
         started = time.monotonic()
-        try:
+        with ExitStack() as cleanup:
             pin = cache.pin_window(fingerprint)
+            cleanup.callback(cache.unpin_window, fingerprint, pin)
             path, entry = cache.lookup(fingerprint)
             if entry['videoId'] != request.get('videoId'): raise ValueError('Groq 音频作品编号不匹配')
             if entry.get('platform', 'douyin') != request.get('platform', 'douyin'): raise ValueError('Groq 音频平台不匹配')
@@ -1206,6 +1213,7 @@ class Service:
                 ffmpeg = find_ffmpeg()
                 if not ffmpeg: raise ValueError('Groq 大音频压缩需要 FFmpeg')
                 temporary = cache.root / (uuid.uuid4().hex + '.m4a')
+                cleanup.callback(temporary.unlink, missing_ok=True)
                 bitrate = groq_compression_bitrate(entry['duration'])
                 progress(f'正在压缩完整音频供 Groq 上传（全长 {entry["duration"] / 60:.1f} 分钟）')
                 output, _ = job.run([ffmpeg,'-nostdin','-hide_banner','-loglevel','error','-i',str(path),'-map','0:a:0','-vn','-ac','1','-ar','16000','-c:a','aac','-b:a',f'{bitrate}k','-progress','pipe:1','-nostats','-y',str(temporary)], timeout=180)
@@ -1226,9 +1234,6 @@ class Service:
             result['speechStatus'] = 'present'
             result.update(elapsedMs=round((time.monotonic()-started)*1000), inputBytes=input_bytes, uploadedBytes=uploaded_bytes)
             return result
-        finally:
-            if temporary: temporary.unlink(missing_ok=True)
-            if pin: cache.unpin_window(fingerprint, pin)
 
     def __init__(self, root=None):
         self.store = AssetStore(root or ROOT / 'cache')
@@ -1766,15 +1771,20 @@ class Host:
         cache = self.service.local_audio
         if not cache.window_lock.acquire(blocking=False):
             raise ValueError('已有 PCM 窗口正在读取，请串行读取')
-        temporary = None
-        pin = None
-        try:
-            pin = cache.pin_window(request.get('fingerprint'))
-            path, entry = cache.lookup(request.get('fingerprint'))
+        # Register each owner immediately. A locked temporary file must not
+        # prevent releasing the persistent audio lease or the next PCM reader.
+        with ExitStack() as cleanup:
+            cleanup.callback(cache.window_lock.release)
+            job.check()
+            fingerprint = request.get('fingerprint')
+            pin = cache.pin_window(fingerprint)
+            cleanup.callback(cache.unpin_window, fingerprint, pin)
+            path, entry = cache.lookup(fingerprint)
             start, duration = validate_pcm_window(request.get('start'), request.get('duration'), entry['duration'])
             ffmpeg = find_ffmpeg()
             if not ffmpeg: raise ValueError('未找到 FFmpeg')
             temporary = cache.root / (uuid.uuid4().hex + '.pcm')
+            cleanup.callback(temporary.unlink, missing_ok=True)
             job.run([ffmpeg, '-nostdin', '-hide_banner', '-loglevel', 'error', '-ss', str(start), '-i', str(path), '-t', str(duration), '-map', '0:a:0', '-vn', '-ac', '1', '-ar', '16000', '-c:a', 'pcm_f32le', '-f', 'f32le', '-y', str(temporary)], timeout=90)
             # Resampling/codec rounding may omit a few samples. Explicitly pad
             # at most the previously accepted 100 ms; larger truncation fails.
@@ -1786,12 +1796,6 @@ class Host:
                     self.emit({'id': job.id, 'type': 'chunk', 'sequence': sequence, 'data': base64.b64encode(block).decode('ascii')})
                     sequence += 1
             return {'fingerprint': entry['fingerprint'], 'start': start, 'duration': size / 64000, 'sampleRate': 16000, 'samples': size // 4, 'paddingSamples': padding_samples, 'size': size, 'encoding': 'f32le'}
-        finally:
-            if temporary: temporary.unlink(missing_ok=True)
-            try:
-                if pin: cache.unpin_window(request.get('fingerprint'), pin)
-            finally:
-                cache.window_lock.release()
 
     def dispatch(self, request):
         task_id = request.get('id')

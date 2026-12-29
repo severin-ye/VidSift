@@ -21,7 +21,7 @@ async function cachedModel(request){
  const args={model:task.model,revision:task.revision,file};const info=await rpc('model-info',args);
  if(!Number.isSafeInteger(info.size)||info.size<1||info.size>350*1024*1024||!/^[a-f0-9]{64}$/i.test(info.sha256))throw Error('共享模型文件信息无效');
  const bytes=new Uint8Array(info.size);
- for(let offset=0;offset<info.size;offset+=262144){const length=Math.min(262144,info.size-offset),part=await rpc('model-chunk',{...args,offset,length});if(part.offset!==offset||part.totalSize!==info.size||part.size!==length||typeof part.base64!=='string'||part.base64.length>350000)throw Error('共享模型分片信息不一致');const raw=Uint8Array.from(atob(part.base64),c=>c.charCodeAt(0));if(raw.length!==length)throw Error('共享模型分片长度不一致');bytes.set(raw,offset);}
+ for(let offset=0;offset<info.size;offset+=262144){const length=Math.min(262144,info.size-offset),part=await rpc('model-chunk',{...args,offset,length});if(part.offset!==offset||part.totalSize!==info.size||part.size!==length||typeof part.base64!=='string'||part.base64.length>350000)throw Error('共享模型分片信息不一致');const raw=typeof Uint8Array.fromBase64==='function'?Uint8Array.fromBase64(part.base64):Uint8Array.from(atob(part.base64),c=>c.charCodeAt(0));if(raw.length!==length)throw Error('共享模型分片长度不一致');bytes.set(raw,offset);}
  const hash=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),x=>x.toString(16).padStart(2,'0')).join('');if(hash.toLowerCase()!==info.sha256.toLowerCase())throw Error('共享模型文件SHA256校验失败');
  return new Response(bytes,{headers:{'Content-Type':file.endsWith('.json')?'application/json':'application/octet-stream','Content-Length':String(bytes.length)}});
 }

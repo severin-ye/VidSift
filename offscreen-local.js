@@ -26,7 +26,7 @@
   if(!active||active.taskId!==m.taskId||active.token!==m.token||active.requestId!==m.requestId){reply({ok:false,error:'本地转写窗口已失效'});return false;}
   if(m.action==='pcm'){
    if(typeof m.base64!=='string'||m.base64.length>350000||m.offset!==active.offset){reply({ok:false,error:'PCM分片顺序或大小无效'});return false;}
-   try{const raw=Uint8Array.from(atob(m.base64),c=>c.charCodeAt(0));if(active.offset+raw.length>active.buffer.length)throw Error('PCM分片越界');active.buffer.set(raw,active.offset);active.offset+=raw.length;reply({ok:true});}catch(e){reply({ok:false,error:e.message});}return false;
+   try{const raw=typeof Uint8Array.fromBase64==='function'?Uint8Array.fromBase64(m.base64):Uint8Array.from(atob(m.base64),c=>c.charCodeAt(0));if(active.offset+raw.length>active.buffer.length)throw Error('PCM分片越界');active.buffer.set(raw,active.offset);active.offset+=raw.length;reply({ok:true});}catch(e){reply({ok:false,error:e.message});}return false;
   }
   if(m.action==='run'){
    if(active.offset!==active.buffer.byteLength||m.samples*4!==active.buffer.byteLength||pending.size){reply({ok:false,error:'PCM窗口尚未完整接收或线程忙碌'});return false;}

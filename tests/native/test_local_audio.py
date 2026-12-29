@@ -45,6 +45,31 @@ class LocalAudioTests(unittest.TestCase):
             path.write_bytes(b'tampered')
             with self.assertRaises(ValueError): reopened.claim(descriptor['fingerprint'], '123')
 
+    def test_locked_pcm_cleanup_releases_lease_and_serial_reader(self):
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as directory:
+            h = host.Host(io.BytesIO(), io.BytesIO(), Path(directory) / 'cache')
+            cache = h.service.local_audio
+            source = Path(directory) / 'source.wav'
+            source.write_bytes(b'fixture' * 100)
+            fp = cache.add(source, '123', 2.25, {})['fingerprint']
+            request = {'fingerprint': fp, 'start': 0, 'duration': 1}
+            original = Path.unlink
+            def locked(path, *args, **kwargs):
+                if path.suffix == '.pcm':
+                    raise PermissionError('locked PCM')
+                return original(path, *args, **kwargs)
+            with patch.object(Path, 'unlink', locked), patch.object(host, 'find_ffmpeg', return_value='fixture'), \
+                 patch.object(host.Job, 'run', side_effect=host.Cancelled('stop')):
+                with self.assertRaisesRegex(PermissionError, 'locked PCM'):
+                    h.pcm_window(request, host.Job('one'))
+            self.assertFalse(cache.window_lock.locked())
+            self.assertEqual(set(cache.load(fp)['leases']), {cache.connection})
+            def render(args, **kwargs):
+                Path(args[-1]).write_bytes(bytes(64000))
+            with patch.object(host, 'find_ffmpeg', return_value='fixture'), patch.object(host.Job, 'run', side_effect=render):
+                self.assertEqual(h.pcm_window(request, host.Job('two'))['samples'], 16000)
+
     def test_window_validation(self):
         for start, duration in [(-1, 1), (0, 31), (float('nan'), 1), (0, 0), (True, 1)]:
             with self.assertRaises(ValueError): host.validate_pcm_window(start, duration, 100)

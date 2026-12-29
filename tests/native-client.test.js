@@ -55,3 +55,27 @@ test('speech detection forwards only the verified audio descriptor fields',async
  assert.equal(r.p.last.action,'detect_speech');assert.equal(r.p.last.secret,undefined);
  r.p.onMessage.emit({id:r.p.last.id,type:'result',result:{speechStatus:'none'}});assert.deepEqual(await pending,{speechStatus:'none'});c.close();
 });
+
+test('Rust PCM windows remain independent after later reads and reject non-finite samples',async t=>{
+ const fs=require('node:fs'),path=require('node:path');
+ t.mock.method(globalThis,'fetch',async name=>new Response(fs.readFileSync(path.resolve(__dirname,'..',name))));
+ const r=runtime();r.getURL=name=>name;
+ const c=new NativeMediaClient(r);
+ async function window(value){
+  const data=Buffer.alloc(8);data.writeFloatLE(value,0);data.writeFloatLE(0,4);
+  const pending=c.readPcmWindow('file',1,2,true),id=r.p.last.id;
+  for(const [sequence,part] of [data.subarray(0,3),data.subarray(3)].entries())
+   r.p.onMessage.emit({id,type:'chunk',sequence,data:part.toString('base64')});
+  r.p.onMessage.emit({id,type:'result',result:{fingerprint:'file',start:1,duration:2/16000,sampleRate:16000,samples:2,size:8,encoding:'f32le'}});
+  return pending;
+ }
+ const a=await window(0.5),b=await window(0);
+ assert.equal(a.meanSquare,0.125);
+ assert.equal(b.meanSquare,0);
+ assert.notEqual(a.bytes.buffer,b.bytes.buffer);
+ assert.equal(new DataView(a.bytes.buffer,a.bytes.byteOffset).getFloat32(0,true),0.5);
+ await assert.rejects(window(NaN),/无效样本/);
+ await assert.rejects(window(Infinity),/无效样本/);
+ c.close();
+ await assert.rejects(c.readPcmWindow('file',1,2,true),/已关闭/);
+});

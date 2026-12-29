@@ -8,3 +8,6 @@ for(const file of ['background-summary-popup.js','popup-summary.js','summary-tas
 const crypto=require('node:crypto');const id=[...crypto.createHash('sha256').update(Buffer.from(manifest.key,'base64')).digest('hex').slice(0,32)].map(c=>String.fromCharCode(97+parseInt(c,16))).join('');
 if(id!=='kggdkncbamdlhhihfkeldbbkppkgihad')throw Error('独立扩展身份发生变化');
 console.log('Syntax, manifest assets and standalone extension ID verified: '+id);
+
+const pcm=new WebAssembly.Instance(new WebAssembly.Module(fs.readFileSync('lib/pcm_window.wasm'))).exports;
+if(pcm.PCM.value+30*16000*4>pcm.memory.buffer.byteLength||pcm.mean_square(4)!==0||pcm.mean_square(3)!==-1)throw Error('PCM module contract failed');
