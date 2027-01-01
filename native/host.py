@@ -649,7 +649,8 @@ def groq_upload(path, duration, model, timeout):
     size = path.stat().st_size
     if not 0 < size <= GROQ_UPLOAD_LIMIT: raise ValueError('Groq 上传音频超过 24 MB；本次未上传，请缩短音频')
     boundary = 'VidSift' + uuid.uuid4().hex
-    fields = {'model': model, 'language':'zh', 'response_format':'verbose_json', 'timestamp_granularities[]':'segment', 'temperature':'0'}
+    # Let Whisper detect the spoken language. Forcing Chinese can produce repeated fragments on English audio.
+    fields = {'model': model, 'response_format':'verbose_json', 'timestamp_granularities[]':'segment', 'temperature':'0'}
     parts = [f'--{boundary}\r\nContent-Disposition: form-data; name="{name}"\r\n\r\n{value}\r\n'.encode() for name,value in fields.items()]
     parts.extend([f'--{boundary}\r\nContent-Disposition: form-data; name="file"; filename="audio.mp4"\r\nContent-Type: audio/mp4\r\n\r\n'.encode(), path.read_bytes(), f'\r\n--{boundary}--\r\n'.encode()])
     request = Request('https://api.groq.com/openai/v1/audio/transcriptions', data=b''.join(parts), headers={'Authorization':'Bearer '+key, 'Content-Type':'multipart/form-data; boundary='+boundary}, method='POST')
@@ -1103,7 +1104,7 @@ def diagnostics():
             versions[key] = importlib.metadata.version(package)
         except importlib.metadata.PackageNotFoundError:
             versions[key] = None
-    return {'version': '5.18.3', 'capabilities':['speech-vad-v1'], 'ffmpeg': bool(find_ffmpeg()), **versions}
+    return {'version': '5.18.4', 'capabilities':['speech-vad-v1'], 'ffmpeg': bool(find_ffmpeg()), **versions}
 
 
 def normalize_audio_settings(value=None):

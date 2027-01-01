@@ -82,6 +82,7 @@ class GroqTests(unittest.TestCase):
                 result=host.groq_upload(path,10,'whisper-large-v3',30)
                 request,timeout=operation.call_args.args
                 self.assertEqual(request.full_url,'https://api.groq.com/openai/v1/audio/transcriptions');self.assertEqual(timeout,30)
+                self.assertNotIn(b'name="language"',request.data)
                 self.assertIn(b'name="timestamp_granularities[]"\r\n\r\nsegment',request.data)
                 self.assertEqual(result['segmentCount'],1)
             response.read.return_value=b'x'*(4*host.MAX_MESSAGE+1)
